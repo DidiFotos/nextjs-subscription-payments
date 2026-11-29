@@ -46,6 +46,17 @@ interface PostRecord {
   created_at?: string;
 }
 
+interface SiteSettingsRecord {
+  id: number;
+  brand_name: string;
+  creator_handle: string;
+  bio_text: string;
+  vip_price_brl: number;
+  vip_duration_days: number;
+  vip_badge_text: string;
+  vip_description: string;
+}
+
 interface TokenSettingsRecord {
   id: number;
   unit_price_brl: number;
@@ -71,13 +82,25 @@ interface TokenPackageRecord {
 const MENU_ITEMS: { id: AdminTab; label: string; icon: string; desc: string }[] = [
   { id: 'overview', label: 'Estatísticas & Online', icon: '📊', desc: 'Membros online, entradas e métricas' },
   { id: 'posts', label: 'Criar Post / Álbum', icon: '➕', desc: 'Upload do PC/celular, sequência e valores' },
-  { id: 'feed_manager', label: 'Álbuns & Fotos no Feed', icon: '🗂️', desc: 'Editar posts, blur, álbum completo, preço e excluir' },
-  { id: 'tokens', label: 'Tokens & Popup', icon: '🪙', desc: 'Valores, compra mínima, pacotes e popup de compra' },
+  { id: 'feed_manager', label: 'Álbuns & Fotos no Feed', icon: '🗂️', desc: 'Escolher álbum, editar, blur, preço e excluir' },
+  { id: 'tokens', label: 'VIP, Tokens & Popup', icon: '🪙', desc: 'Valor da área VIP, regras de tokens, pacotes e popup' },
   { id: 'members', label: 'Membros & Bloqueio', icon: '👥', desc: 'Controle de acesso, VIP, tokens e bloqueios' },
   { id: 'live', label: 'Transmissão (Live)', icon: '📡', desc: 'Compartilhar live, chat com tokens e presentes' },
   { id: 'gifts', label: 'Presentes & Pix', icon: '🎁', desc: 'Catálogo de presentes e recarga Pix Asaas' },
   { id: 'notifications', label: 'E-mail & Pagamentos', icon: '✉️', desc: 'Avisos por e-mail em compras, mimos e tokens' }
 ];
+
+const DEFAULT_SITE_SETTINGS: SiteSettingsRecord = {
+  id: 1,
+  brand_name: 'DIDIFOTOS VIP',
+  creator_handle: 'Didifotos Official',
+  bio_text: 'Conteúdos exclusivos, álbuns completos, fotos secretas e transmissões.',
+  vip_price_brl: 49.9,
+  vip_duration_days: 30,
+  vip_badge_text: 'Acesso VIP Liberado',
+  vip_description:
+    'Desbloqueie conteúdos VIP, acompanhe novidades exclusivas e tenha vantagens na plataforma.'
+};
 
 const DEFAULT_TOKEN_SETTINGS: TokenSettingsRecord = {
   id: 1,
@@ -129,12 +152,16 @@ export default function AdminPage() {
   const [posts, setPosts] = useState<PostRecord[]>([]);
   const [loadingPosts, setLoadingPosts] = useState(false);
   const [filterMode, setFilterMode] = useState<'all' | 'albums' | 'vip' | 'secret' | 'blur'>('all');
+  const [selectedAlbumId, setSelectedAlbumId] = useState<string>('');
   const [editingPost, setEditingPost] = useState<PostRecord | null>(null);
   const [editingItems, setEditingItems] = useState<AlbumItemRecord[]>([]);
   const [loadingItems, setLoadingItems] = useState(false);
   const [savingEdit, setSavingEdit] = useState(false);
 
-  // Estados da aba Tokens & Popup
+  // Configurações VIP + Site + Tokens + Pacotes
+  const [siteSettings, setSiteSettings] = useState<SiteSettingsRecord>(DEFAULT_SITE_SETTINGS);
+  const [savingSiteSettings, setSavingSiteSettings] = useState(false);
+
   const [tokenSettings, setTokenSettings] = useState<TokenSettingsRecord>(DEFAULT_TOKEN_SETTINGS);
   const [tokenPackages, setTokenPackages] = useState<TokenPackageRecord[]>([]);
   const [loadingTokens, setLoadingTokens] = useState(false);
@@ -185,7 +212,7 @@ export default function AdminPage() {
     }
   };
 
-  const fetchTokenConfig = async () => {
+  const fetchTokenAndSiteConfig = async () => {
     if (!supabase) {
       setErrorMsg('Cliente Supabase não inicializado.');
       return;
@@ -193,6 +220,30 @@ export default function AdminPage() {
     setLoadingTokens(true);
     setErrorMsg('');
     try {
+      const { data: siteData, error: siteError } = await supabase
+        .from('site_settings')
+        .select('*')
+        .eq('id', 1)
+        .maybeSingle();
+
+      if (siteError) {
+        setErrorMsg(`Erro ao carregar configurações do site/VIP: ${siteError.message}`);
+      } else if (siteData) {
+        setSiteSettings({
+          id: 1,
+          brand_name: siteData.brand_name || DEFAULT_SITE_SETTINGS.brand_name,
+          creator_handle: siteData.creator_handle || DEFAULT_SITE_SETTINGS.creator_handle,
+          bio_text: siteData.bio_text || DEFAULT_SITE_SETTINGS.bio_text,
+          vip_price_brl: Number(siteData.vip_price_brl ?? DEFAULT_SITE_SETTINGS.vip_price_brl),
+          vip_duration_days: Math.max(
+            1,
+            Number(siteData.vip_duration_days ?? DEFAULT_SITE_SETTINGS.vip_duration_days)
+          ),
+          vip_badge_text: siteData.vip_badge_text || DEFAULT_SITE_SETTINGS.vip_badge_text,
+          vip_description: siteData.vip_description || DEFAULT_SITE_SETTINGS.vip_description
+        });
+      }
+
       const { data: settingsData, error: settingsError } = await supabase
         .from('token_settings')
         .select('*')
@@ -240,9 +291,46 @@ export default function AdminPage() {
       fetchPosts();
     }
     if (activeTab === 'tokens') {
-      fetchTokenConfig();
+      fetchTokenAndSiteConfig();
     }
   }, [isUnlocked, activeTab]);
+
+  const handleSaveSiteAndVipSettings = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!supabase) return;
+
+    setSavingSiteSettings(true);
+    setFeedback('');
+    setErrorMsg('');
+
+    try {
+      const payload = {
+        id: 1,
+        brand_name: siteSettings.brand_name.trim() || DEFAULT_SITE_SETTINGS.brand_name,
+        creator_handle: siteSettings.creator_handle.trim() || DEFAULT_SITE_SETTINGS.creator_handle,
+        bio_text: siteSettings.bio_text.trim() || DEFAULT_SITE_SETTINGS.bio_text,
+        vip_price_brl: Math.max(0, Number(siteSettings.vip_price_brl) || 0),
+        vip_duration_days: Math.max(1, Math.floor(Number(siteSettings.vip_duration_days) || 30)),
+        vip_badge_text: siteSettings.vip_badge_text.trim() || DEFAULT_SITE_SETTINGS.vip_badge_text,
+        vip_description: siteSettings.vip_description.trim() || DEFAULT_SITE_SETTINGS.vip_description,
+        updated_at: new Date().toISOString()
+      };
+
+      const { error } = await supabase
+        .from('site_settings')
+        .upsert(payload, { onConflict: 'id' });
+
+      if (error) {
+        setErrorMsg(`Erro ao salvar configurações da Área VIP e site: ${error.message}`);
+        return;
+      }
+
+      setSiteSettings(payload);
+      setFeedback('Valor da Área VIP e configurações do site salvos com sucesso!');
+    } finally {
+      setSavingSiteSettings(false);
+    }
+  };
 
   const handleSaveTokenSettings = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -328,7 +416,7 @@ export default function AdminPage() {
       setPkgPopular(false);
       setPkgActive(true);
       setFeedback('Novo pacote de tokens adicionado ao popup!');
-      await fetchTokenConfig();
+      await fetchTokenAndSiteConfig();
     } finally {
       setSavingPackage(false);
     }
@@ -365,7 +453,7 @@ export default function AdminPage() {
 
       setEditingPackage(null);
       setFeedback('Pacote atualizado com sucesso!');
-      await fetchTokenConfig();
+      await fetchTokenAndSiteConfig();
     } finally {
       setSavingPackage(false);
     }
@@ -576,6 +664,7 @@ export default function AdminPage() {
       setCoverUrl('');
       setForceBlur(false);
       setAlbumPhotos([]);
+      setSelectedAlbumId(createdPost.id);
       setFeedback('Publicação salva e enviada com sucesso!');
       await fetchPosts();
     } finally {
@@ -612,6 +701,7 @@ export default function AdminPage() {
 
   const openPostEditor = async (post: PostRecord) => {
     if (!supabase) return;
+    setSelectedAlbumId(post.id);
     setEditingPost({
       ...post,
       album_price: Number(post.album_price ?? 0),
@@ -647,6 +737,18 @@ export default function AdminPage() {
       }
     } finally {
       setLoadingItems(false);
+    }
+  };
+
+  const handleSelectAlbumToEdit = (postId: string) => {
+    setSelectedAlbumId(postId);
+    if (!postId) {
+      setEditingPost(null);
+      return;
+    }
+    const found = posts.find((p) => p.id === postId);
+    if (found) {
+      openPostEditor(found);
     }
   };
 
@@ -751,7 +853,7 @@ export default function AdminPage() {
         }
       }
 
-      setFeedback('Alterações do post/álbum salvas com sucesso!');
+      setFeedback('Alterações do álbum/post salvas com sucesso!');
       setEditingPost(null);
       await fetchPosts();
     } finally {
@@ -767,6 +869,9 @@ export default function AdminPage() {
       setPosts((prev) => prev.filter((p) => p.id !== postId));
       if (editingPost?.id === postId) {
         setEditingPost(null);
+      }
+      if (selectedAlbumId === postId) {
+        setSelectedAlbumId('');
       }
       setFeedback('Publicação apagada do feed.');
     } else {
@@ -834,7 +939,7 @@ export default function AdminPage() {
           <div className="flex items-center justify-between md:block mb-5">
             <div>
               <span className="text-base font-black bg-gradient-to-r from-pink-500 to-purple-500 bg-clip-text text-transparent">
-                DIDIFOTOS ADMIN
+                {siteSettings.brand_name || 'DIDIFOTOS ADMIN'}
               </span>
               <p className="text-[11px] text-neutral-500">Painel Principal</p>
             </div>
@@ -1105,8 +1210,39 @@ export default function AdminPage() {
 
         {activeTab === 'feed_manager' && (
           <div className="space-y-6">
-            <div className="flex flex-wrap items-center justify-between gap-2 bg-neutral-900 border border-neutral-800 rounded-2xl p-3">
-              <div className="flex flex-wrap gap-1.5">
+            {/* Seletor rápido de Álbum / Post para editar */}
+            <div className="bg-neutral-900 border border-neutral-800 rounded-2xl p-4 space-y-3">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div className="flex-1">
+                  <label className="block text-xs font-black text-pink-400 mb-1.5">
+                    🎯 Escolher Álbum ou Post para Editar
+                  </label>
+                  <select
+                    value={selectedAlbumId}
+                    onChange={(e) => handleSelectAlbumToEdit(e.target.value)}
+                    className="w-full bg-neutral-950 border border-neutral-800 rounded-xl px-3.5 py-2.5 text-xs font-bold text-white focus:outline-none focus:border-pink-500"
+                  >
+                    <option value="">Selecione um álbum ou post na lista...</option>
+                    {posts.map((p) => (
+                      <option key={p.id} value={p.id}>
+                        {p.is_album ? '📁 Álbum' : '🖼️ Post'} — {p.title} (R${' '}
+                        {Number(p.album_price || 0).toFixed(2).replace('.', ',')} •{' '}
+                        {p.token_price || 0} tokens)
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={fetchPosts}
+                  className="text-xs text-neutral-300 hover:text-white bg-neutral-950 border border-neutral-800 px-3.5 py-2.5 rounded-xl font-bold self-start sm:self-end"
+                >
+                  ↻ Atualizar Lista
+                </button>
+              </div>
+
+              <div className="flex flex-wrap gap-1.5 pt-1">
                 {[
                   { id: 'all', label: 'Todos' },
                   { id: 'albums', label: 'Álbuns' },
@@ -1116,6 +1252,7 @@ export default function AdminPage() {
                 ].map((f) => (
                   <button
                     key={f.id}
+                    type="button"
                     onClick={() => setFilterMode(f.id as any)}
                     className={`px-3 py-1.5 rounded-xl text-xs font-bold transition ${
                       filterMode === f.id
@@ -1127,13 +1264,6 @@ export default function AdminPage() {
                   </button>
                 ))}
               </div>
-
-              <button
-                onClick={fetchPosts}
-                className="text-xs text-neutral-300 hover:text-white bg-neutral-950 border border-neutral-800 px-3 py-1.5 rounded-xl font-bold"
-              >
-                ↻ Atualizar
-              </button>
             </div>
 
             {editingPost && (
@@ -1147,7 +1277,10 @@ export default function AdminPage() {
                   </h2>
                   <button
                     type="button"
-                    onClick={() => setEditingPost(null)}
+                    onClick={() => {
+                      setEditingPost(null);
+                      setSelectedAlbumId('');
+                    }}
                     className="text-xs text-neutral-400 hover:text-white font-bold"
                   >
                     Fechar editor ✕
@@ -1363,7 +1496,10 @@ export default function AdminPage() {
                 <div className="flex justify-end gap-2">
                   <button
                     type="button"
-                    onClick={() => setEditingPost(null)}
+                    onClick={() => {
+                      setEditingPost(null);
+                      setSelectedAlbumId('');
+                    }}
                     className="px-4 py-2.5 bg-neutral-800 rounded-xl text-xs font-bold"
                   >
                     Cancelar
@@ -1485,11 +1621,11 @@ export default function AdminPage() {
           <div className="space-y-6">
             <div className="flex items-center justify-between bg-neutral-900 border border-neutral-800 rounded-2xl p-3.5">
               <span className="text-xs font-bold text-neutral-300">
-                Controle completo de preços, compra mínima, bônus e popup de compra
+                Controle de valor da Área VIP, identidade do feed, tokens e popup de compra
               </span>
               <button
                 type="button"
-                onClick={fetchTokenConfig}
+                onClick={fetchTokenAndSiteConfig}
                 className="text-xs text-neutral-300 hover:text-white bg-neutral-950 border border-neutral-800 px-3 py-1.5 rounded-xl font-bold"
               >
                 ↻ Recarregar
@@ -1498,10 +1634,159 @@ export default function AdminPage() {
 
             {loadingTokens ? (
               <div className="bg-neutral-900 border border-neutral-800 rounded-3xl p-6 text-xs text-neutral-400">
-                Carregando configurações de tokens...
+                Carregando configurações VIP, tokens e pacotes...
               </div>
             ) : (
               <>
+                {/* Área VIP & Identidade do Site */}
+                <form
+                  onSubmit={handleSaveSiteAndVipSettings}
+                  className="bg-neutral-900 border border-neutral-800 rounded-3xl p-6 space-y-4"
+                >
+                  <h2 className="text-base font-black text-pink-400">
+                    👑 Área VIP & Identidade do Site
+                  </h2>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                    <div>
+                      <label className="block text-xs font-bold text-pink-400 mb-1">
+                        Valor da Área VIP (R$)
+                      </label>
+                      <input
+                        type="number"
+                        step="0.01"
+                        min="0"
+                        value={siteSettings.vip_price_brl}
+                        onChange={(e) =>
+                          setSiteSettings((prev) => ({
+                            ...prev,
+                            vip_price_brl: Number(e.target.value)
+                          }))
+                        }
+                        className="w-full bg-neutral-950 border border-neutral-800 rounded-xl px-3 py-2 text-xs text-white"
+                      />
+                    </div>
+
+                    <div>
+                      <label className="block text-xs font-bold text-purple-400 mb-1">
+                        Duração do VIP (dias)
+                      </label>
+                      <input
+                        type="number"
+                        min="1"
+                        value={siteSettings.vip_duration_days}
+                        onChange={(e) =>
+                          setSiteSettings((prev) => ({
+                            ...prev,
+                            vip_duration_days: Number(e.target.value)
+                          }))
+                        }
+                        className="w-full bg-neutral-950 border border-neutral-800 rounded-xl px-3 py-2 text-xs text-white"
+                      />
+                    </div>
+
+                    <div>
+                      <label className="block text-xs font-bold text-green-400 mb-1">
+                        Texto / Selo da Área VIP
+                      </label>
+                      <input
+                        type="text"
+                        value={siteSettings.vip_badge_text}
+                        onChange={(e) =>
+                          setSiteSettings((prev) => ({
+                            ...prev,
+                            vip_badge_text: e.target.value
+                          }))
+                        }
+                        className="w-full bg-neutral-950 border border-neutral-800 rounded-xl px-3 py-2 text-xs text-white"
+                      />
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                    <div>
+                      <label className="block text-xs font-bold text-neutral-300 mb-1">
+                        Nome do Site / Topo
+                      </label>
+                      <input
+                        type="text"
+                        value={siteSettings.brand_name}
+                        onChange={(e) =>
+                          setSiteSettings((prev) => ({
+                            ...prev,
+                            brand_name: e.target.value
+                          }))
+                        }
+                        className="w-full bg-neutral-950 border border-neutral-800 rounded-xl px-3 py-2 text-xs text-white"
+                      />
+                    </div>
+
+                    <div>
+                      <label className="block text-xs font-bold text-neutral-300 mb-1">
+                        Nome no Feed / Criador
+                      </label>
+                      <input
+                        type="text"
+                        value={siteSettings.creator_handle}
+                        onChange={(e) =>
+                          setSiteSettings((prev) => ({
+                            ...prev,
+                            creator_handle: e.target.value
+                          }))
+                        }
+                        className="w-full bg-neutral-950 border border-neutral-800 rounded-xl px-3 py-2 text-xs text-white"
+                      />
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                    <div>
+                      <label className="block text-xs font-bold text-neutral-300 mb-1">
+                        Bio / Descrição do Perfil no Feed
+                      </label>
+                      <input
+                        type="text"
+                        value={siteSettings.bio_text}
+                        onChange={(e) =>
+                          setSiteSettings((prev) => ({
+                            ...prev,
+                            bio_text: e.target.value
+                          }))
+                        }
+                        className="w-full bg-neutral-950 border border-neutral-800 rounded-xl px-3 py-2 text-xs text-white"
+                      />
+                    </div>
+
+                    <div>
+                      <label className="block text-xs font-bold text-neutral-300 mb-1">
+                        Chamada / Benefícios da Área VIP
+                      </label>
+                      <input
+                        type="text"
+                        value={siteSettings.vip_description}
+                        onChange={(e) =>
+                          setSiteSettings((prev) => ({
+                            ...prev,
+                            vip_description: e.target.value
+                          }))
+                        }
+                        className="w-full bg-neutral-950 border border-neutral-800 rounded-xl px-3 py-2 text-xs text-white"
+                      />
+                    </div>
+                  </div>
+
+                  <div className="flex justify-end">
+                    <button
+                      type="submit"
+                      disabled={savingSiteSettings}
+                      className="px-5 py-2.5 bg-gradient-to-r from-pink-600 to-purple-600 rounded-xl text-xs font-black hover:opacity-90 transition disabled:opacity-50"
+                    >
+                      {savingSiteSettings ? 'Salvando...' : 'Salvar Área VIP & Site'}
+                    </button>
+                  </div>
+                </form>
+
+                {/* Regras de Tokens & Popup */}
                 <form
                   onSubmit={handleSaveTokenSettings}
                   className="bg-neutral-900 border border-neutral-800 rounded-3xl p-6 space-y-4"
@@ -1648,6 +1933,7 @@ export default function AdminPage() {
                   </div>
                 </form>
 
+                {/* Pacotes de Tokens */}
                 <div className="bg-neutral-900 border border-neutral-800 rounded-3xl p-6 space-y-5">
                   <h2 className="text-base font-black text-pink-400">
                     📦 Pacotes de Tokens no Popup
@@ -1877,15 +2163,17 @@ export default function AdminPage() {
                   </div>
                 </div>
 
-                {/* Prévia ao vivo do Popup de Compra */}
+                {/* Prévia ao vivo do Popup de Compra + Resumo VIP */}
                 <div className="bg-neutral-900 border border-neutral-800 rounded-3xl p-6 space-y-4">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div>
                       <h2 className="text-base font-black text-white">
-                        👁️ Prévia do Popup de Compra
+                        👁️ Prévia do Popup de Compra & Área VIP
                       </h2>
                       <p className="text-xs text-neutral-400">
-                        Veja como o modal de recarga fica com as regras atuais
+                        Área VIP configurada em R${' '}
+                        {Number(siteSettings.vip_price_brl || 0).toFixed(2).replace('.', ',')} por{' '}
+                        {siteSettings.vip_duration_days} dias
                       </p>
                     </div>
                     <span className="text-[11px] font-bold text-yellow-400 bg-yellow-500/10 border border-yellow-500/25 px-3 py-1 rounded-full">
@@ -1980,12 +2268,14 @@ export default function AdminPage() {
           </div>
         )}
 
-        {activeTab !== 'posts' && activeTab !== 'feed_manager' && activeTab !== 'tokens' && (
-          <div className="bg-neutral-900/80 border border-neutral-800 rounded-3xl p-6 text-xs text-neutral-300">
-            Módulo <strong className="text-white">{currentItem.label}</strong> pronto para entrar na
-            próxima etapa.
-          </div>
-        )}
+        {activeTab !== 'posts' &&
+          activeTab !== 'feed_manager' &&
+          activeTab !== 'tokens' && (
+            <div className="bg-neutral-900/80 border border-neutral-800 rounded-3xl p-6 text-xs text-neutral-300">
+              Módulo <strong className="text-white">{currentItem.label}</strong> pronto para entrar na
+              próxima etapa.
+            </div>
+          )}
       </main>
     </div>
   );
