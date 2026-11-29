@@ -3,6 +3,7 @@
 import { useState, useEffect } from 'react';
 import Link from 'next/link';
 import { createClient } from '@/utils/supabase/client';
+
 export const dynamic = 'force-dynamic';
 
 type AdminTab =
@@ -56,14 +57,23 @@ const MENU_ITEMS: { id: AdminTab; label: string; icon: string; desc: string }[] 
 
 const MAX_FILE_SIZE_MB = 25;
 
+function getSafeSupabase() {
+  try {
+    return createClient() as any;
+  } catch {
+    return null;
+  }
+}
+
 export default function AdminPage() {
-  const supabase = createClient() as any;
+  const supabase = getSafeSupabase();
 
   const [isUnlocked, setIsUnlocked] = useState(false);
   const [passInput, setPassInput] = useState('');
   const [authError, setAuthError] = useState('');
   const [activeTab, setActiveTab] = useState<AdminTab>('posts');
 
+  // Estados de criação de post / álbum (somente upload PC/celular)
   const [title, setTitle] = useState('');
   const [description, setDescription] = useState('');
   const [coverUrl, setCoverUrl] = useState('');
@@ -75,12 +85,14 @@ export default function AdminPage() {
   const [forceBlur, setForceBlur] = useState(false);
   const [isPublished, setIsPublished] = useState(true);
 
+  // Fotos do álbum na sequência escolhida
   const [albumPhotos, setAlbumPhotos] = useState<DraftAlbumPhoto[]>([]);
   const [uploading, setUploading] = useState(false);
   const [saving, setSaving] = useState(false);
   const [feedback, setFeedback] = useState('');
   const [errorMsg, setErrorMsg] = useState('');
 
+  // Gerenciador de Álbuns & Fotos no Feed
   const [posts, setPosts] = useState<PostRecord[]>([]);
   const [loadingPosts, setLoadingPosts] = useState(false);
   const [filterMode, setFilterMode] = useState<'all' | 'albums' | 'vip' | 'secret' | 'blur'>('all');
@@ -102,6 +114,10 @@ export default function AdminPage() {
   };
 
   const fetchPosts = async () => {
+    if (!supabase) {
+      setErrorMsg('Verifique as variáveis NEXT_PUBLIC_SUPABASE_URL e NEXT_PUBLIC_SUPABASE_ANON_KEY na Vercel.');
+      return;
+    }
     setLoadingPosts(true);
     setErrorMsg('');
     try {
@@ -126,7 +142,13 @@ export default function AdminPage() {
     }
   }, [isUnlocked, activeTab]);
 
+  // Upload direto do PC ou celular para o bucket 'media' com caminho limpo
   const uploadFilesToStorage = async (files: FileList | File[]): Promise<string[]> => {
+    if (!supabase) {
+      setErrorMsg('Cliente Supabase não inicializado. Confira as variáveis de ambiente na Vercel.');
+      return [];
+    }
+
     const uploadedUrls: string[] = [];
 
     for (const file of Array.from(files)) {
@@ -228,6 +250,10 @@ export default function AdminPage() {
 
   const handleSavePost = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!supabase) {
+      setErrorMsg('Cliente Supabase não disponível.');
+      return;
+    }
     setFeedback('');
     setErrorMsg('');
 
@@ -296,6 +322,7 @@ export default function AdminPage() {
     post: PostRecord,
     field: 'force_blur' | 'is_vip' | 'is_secret' | 'is_album' | 'is_published'
   ) => {
+    if (!supabase) return;
     setErrorMsg('');
     const currentVal = Boolean(post[field]);
     const nextVal = !currentVal;
@@ -319,6 +346,7 @@ export default function AdminPage() {
   };
 
   const openPostEditor = async (post: PostRecord) => {
+    if (!supabase) return;
     setEditingPost({
       ...post,
       album_price: Number(post.album_price ?? 0),
@@ -409,7 +437,7 @@ export default function AdminPage() {
 
   const handleSaveEditedPost = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!editingPost) return;
+    if (!editingPost || !supabase) return;
 
     setSavingEdit(true);
     setFeedback('');
@@ -465,6 +493,7 @@ export default function AdminPage() {
   };
 
   const handleDeletePost = async (postId: string) => {
+    if (!supabase) return;
     setErrorMsg('');
     const { error } = await supabase.from('posts').delete().eq('id', postId);
     if (!error) {
