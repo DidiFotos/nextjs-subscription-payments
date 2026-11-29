@@ -10,6 +10,7 @@ type AdminTab =
   | 'overview'
   | 'posts'
   | 'feed_manager'
+  | 'tokens'
   | 'members'
   | 'live'
   | 'gifts'
@@ -45,15 +46,50 @@ interface PostRecord {
   created_at?: string;
 }
 
+interface TokenSettingsRecord {
+  id: number;
+  unit_price_brl: number;
+  min_tokens_purchase: number;
+  welcome_tokens: number;
+  bonus_percent: number;
+  popup_title: string;
+  popup_subtitle: string;
+  allow_custom_amount: boolean;
+}
+
+interface TokenPackageRecord {
+  id: string;
+  label: string;
+  tokens_amount: number;
+  price_brl: number;
+  badge?: string;
+  is_popular: boolean;
+  active: boolean;
+  sort_order: number;
+}
+
 const MENU_ITEMS: { id: AdminTab; label: string; icon: string; desc: string }[] = [
   { id: 'overview', label: 'Estatísticas & Online', icon: '📊', desc: 'Membros online, entradas e métricas' },
   { id: 'posts', label: 'Criar Post / Álbum', icon: '➕', desc: 'Upload do PC/celular, sequência e valores' },
   { id: 'feed_manager', label: 'Álbuns & Fotos no Feed', icon: '🗂️', desc: 'Editar posts, blur, álbum completo, preço e excluir' },
+  { id: 'tokens', label: 'Tokens & Popup', icon: '🪙', desc: 'Valores, compra mínima, pacotes e popup de compra' },
   { id: 'members', label: 'Membros & Bloqueio', icon: '👥', desc: 'Controle de acesso, VIP, tokens e bloqueios' },
   { id: 'live', label: 'Transmissão (Live)', icon: '📡', desc: 'Compartilhar live, chat com tokens e presentes' },
   { id: 'gifts', label: 'Presentes & Pix', icon: '🎁', desc: 'Catálogo de presentes e recarga Pix Asaas' },
   { id: 'notifications', label: 'E-mail & Pagamentos', icon: '✉️', desc: 'Avisos por e-mail em compras, mimos e tokens' }
 ];
+
+const DEFAULT_TOKEN_SETTINGS: TokenSettingsRecord = {
+  id: 1,
+  unit_price_brl: 1.5,
+  min_tokens_purchase: 10,
+  welcome_tokens: 10,
+  bonus_percent: 0,
+  popup_title: 'Recarregar Tokens',
+  popup_subtitle:
+    'Escolha um pacote ou informe a quantidade desejada para desbloquear conteúdos exclusivos e enviar presentes.',
+  allow_custom_amount: true
+};
 
 const MAX_FILE_SIZE_MB = 25;
 
@@ -73,7 +109,6 @@ export default function AdminPage() {
   const [authError, setAuthError] = useState('');
   const [activeTab, setActiveTab] = useState<AdminTab>('posts');
 
-  // Estados de criação de post / álbum (somente upload PC/celular)
   const [title, setTitle] = useState('');
   const [description, setDescription] = useState('');
   const [coverUrl, setCoverUrl] = useState('');
@@ -85,14 +120,12 @@ export default function AdminPage() {
   const [forceBlur, setForceBlur] = useState(false);
   const [isPublished, setIsPublished] = useState(true);
 
-  // Fotos do álbum na sequência escolhida
   const [albumPhotos, setAlbumPhotos] = useState<DraftAlbumPhoto[]>([]);
   const [uploading, setUploading] = useState(false);
   const [saving, setSaving] = useState(false);
   const [feedback, setFeedback] = useState('');
   const [errorMsg, setErrorMsg] = useState('');
 
-  // Gerenciador de Álbuns & Fotos no Feed
   const [posts, setPosts] = useState<PostRecord[]>([]);
   const [loadingPosts, setLoadingPosts] = useState(false);
   const [filterMode, setFilterMode] = useState<'all' | 'albums' | 'vip' | 'secret' | 'blur'>('all');
@@ -100,6 +133,22 @@ export default function AdminPage() {
   const [editingItems, setEditingItems] = useState<AlbumItemRecord[]>([]);
   const [loadingItems, setLoadingItems] = useState(false);
   const [savingEdit, setSavingEdit] = useState(false);
+
+  // Estados da aba Tokens & Popup
+  const [tokenSettings, setTokenSettings] = useState<TokenSettingsRecord>(DEFAULT_TOKEN_SETTINGS);
+  const [tokenPackages, setTokenPackages] = useState<TokenPackageRecord[]>([]);
+  const [loadingTokens, setLoadingTokens] = useState(false);
+  const [savingTokenSettings, setSavingTokenSettings] = useState(false);
+
+  const [pkgLabel, setPkgLabel] = useState('');
+  const [pkgTokens, setPkgTokens] = useState('50');
+  const [pkgPrice, setPkgPrice] = useState('69.90');
+  const [pkgBadge, setPkgBadge] = useState('');
+  const [pkgPopular, setPkgPopular] = useState(false);
+  const [pkgActive, setPkgActive] = useState(true);
+  const [savingPackage, setSavingPackage] = useState(false);
+  const [editingPackage, setEditingPackage] = useState<TokenPackageRecord | null>(null);
+  const [previewTokensQty, setPreviewTokensQty] = useState<number>(10);
 
   const ADMIN_PIN = process.env.NEXT_PUBLIC_ADMIN_PIN || '1234';
 
@@ -136,13 +185,226 @@ export default function AdminPage() {
     }
   };
 
+  const fetchTokenConfig = async () => {
+    if (!supabase) {
+      setErrorMsg('Cliente Supabase não inicializado.');
+      return;
+    }
+    setLoadingTokens(true);
+    setErrorMsg('');
+    try {
+      const { data: settingsData, error: settingsError } = await supabase
+        .from('token_settings')
+        .select('*')
+        .eq('id', 1)
+        .maybeSingle();
+
+      if (settingsError) {
+        setErrorMsg(`Erro ao carregar regras de tokens: ${settingsError.message}`);
+      } else if (settingsData) {
+        const normalized: TokenSettingsRecord = {
+          id: 1,
+          unit_price_brl: Number(settingsData.unit_price_brl ?? 1.5),
+          min_tokens_purchase: Math.max(1, Number(settingsData.min_tokens_purchase ?? 10)),
+          welcome_tokens: Math.max(0, Number(settingsData.welcome_tokens ?? 10)),
+          bonus_percent: Math.max(0, Number(settingsData.bonus_percent ?? 0)),
+          popup_title: settingsData.popup_title || DEFAULT_TOKEN_SETTINGS.popup_title,
+          popup_subtitle: settingsData.popup_subtitle || DEFAULT_TOKEN_SETTINGS.popup_subtitle,
+          allow_custom_amount: Boolean(settingsData.allow_custom_amount ?? true)
+        };
+        setTokenSettings(normalized);
+        setPreviewTokensQty((prev) =>
+          Math.max(normalized.min_tokens_purchase, prev || normalized.min_tokens_purchase)
+        );
+      }
+
+      const { data: pkgData, error: pkgError } = await supabase
+        .from('token_packages')
+        .select('*')
+        .order('sort_order', { ascending: true })
+        .order('tokens_amount', { ascending: true });
+
+      if (pkgError) {
+        setErrorMsg(`Erro ao carregar pacotes de tokens: ${pkgError.message}`);
+      } else if (Array.isArray(pkgData)) {
+        setTokenPackages(pkgData);
+      }
+    } finally {
+      setLoadingTokens(false);
+    }
+  };
+
   useEffect(() => {
-    if (isUnlocked && (activeTab === 'feed_manager' || activeTab === 'posts')) {
+    if (!isUnlocked) return;
+    if (activeTab === 'feed_manager' || activeTab === 'posts') {
       fetchPosts();
+    }
+    if (activeTab === 'tokens') {
+      fetchTokenConfig();
     }
   }, [isUnlocked, activeTab]);
 
-  // Upload direto do PC ou celular para o bucket 'media' com caminho limpo
+  const handleSaveTokenSettings = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!supabase) return;
+
+    setSavingTokenSettings(true);
+    setFeedback('');
+    setErrorMsg('');
+
+    try {
+      const cleanUnitPrice = Math.max(0.01, Number(tokenSettings.unit_price_brl) || 1.5);
+      const cleanMinTokens = Math.max(1, Math.floor(Number(tokenSettings.min_tokens_purchase) || 1));
+      const cleanWelcomeTokens = Math.max(0, Math.floor(Number(tokenSettings.welcome_tokens) || 0));
+      const cleanBonus = Math.min(200, Math.max(0, Math.floor(Number(tokenSettings.bonus_percent) || 0)));
+
+      const payload = {
+        id: 1,
+        unit_price_brl: cleanUnitPrice,
+        min_tokens_purchase: cleanMinTokens,
+        welcome_tokens: cleanWelcomeTokens,
+        bonus_percent: cleanBonus,
+        popup_title: tokenSettings.popup_title.trim() || 'Recarregar Tokens',
+        popup_subtitle:
+          tokenSettings.popup_subtitle.trim() || DEFAULT_TOKEN_SETTINGS.popup_subtitle,
+        allow_custom_amount: Boolean(tokenSettings.allow_custom_amount),
+        updated_at: new Date().toISOString()
+      };
+
+      const { error } = await supabase
+        .from('token_settings')
+        .upsert(payload, { onConflict: 'id' });
+
+      if (error) {
+        setErrorMsg(`Erro ao salvar regras de tokens: ${error.message}`);
+        return;
+      }
+
+      setTokenSettings(payload);
+      setPreviewTokensQty((prev) => Math.max(cleanMinTokens, prev));
+      setFeedback('Configurações de tokens e popup salvas com sucesso!');
+    } finally {
+      setSavingTokenSettings(false);
+    }
+  };
+
+  const handleCreatePackage = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!supabase) return;
+
+    setSavingPackage(true);
+    setFeedback('');
+    setErrorMsg('');
+
+    try {
+      const amount = Math.max(1, Math.floor(Number(pkgTokens) || 0));
+      const price = Math.max(0, Number(String(pkgPrice).replace(',', '.')) || 0);
+      const nextOrder =
+        tokenPackages.length > 0
+          ? Math.max(...tokenPackages.map((p) => Number(p.sort_order) || 0)) + 1
+          : 1;
+
+      const { error } = await supabase.from('token_packages').insert([
+        {
+          label: pkgLabel.trim() || `${amount} Tokens`,
+          tokens_amount: amount,
+          price_brl: price,
+          badge: pkgBadge.trim(),
+          is_popular: pkgPopular,
+          active: pkgActive,
+          sort_order: nextOrder
+        }
+      ]);
+
+      if (error) {
+        setErrorMsg(`Erro ao criar pacote: ${error.message}`);
+        return;
+      }
+
+      setPkgLabel('');
+      setPkgTokens('50');
+      setPkgPrice('69.90');
+      setPkgBadge('');
+      setPkgPopular(false);
+      setPkgActive(true);
+      setFeedback('Novo pacote de tokens adicionado ao popup!');
+      await fetchTokenConfig();
+    } finally {
+      setSavingPackage(false);
+    }
+  };
+
+  const handleSaveEditedPackage = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editingPackage || !supabase) return;
+
+    setSavingPackage(true);
+    setFeedback('');
+    setErrorMsg('');
+
+    try {
+      const amount = Math.max(1, Math.floor(Number(editingPackage.tokens_amount) || 1));
+      const price = Math.max(0, Number(editingPackage.price_brl) || 0);
+
+      const { error } = await supabase
+        .from('token_packages')
+        .update({
+          label: editingPackage.label.trim() || `${amount} Tokens`,
+          tokens_amount: amount,
+          price_brl: price,
+          badge: editingPackage.badge || '',
+          is_popular: Boolean(editingPackage.is_popular),
+          active: Boolean(editingPackage.active)
+        })
+        .eq('id', editingPackage.id);
+
+      if (error) {
+        setErrorMsg(`Erro ao atualizar pacote: ${error.message}`);
+        return;
+      }
+
+      setEditingPackage(null);
+      setFeedback('Pacote atualizado com sucesso!');
+      await fetchTokenConfig();
+    } finally {
+      setSavingPackage(false);
+    }
+  };
+
+  const handleTogglePackageActive = async (pkg: TokenPackageRecord) => {
+    if (!supabase) return;
+    setErrorMsg('');
+    const nextActive = !pkg.active;
+    const { error } = await supabase
+      .from('token_packages')
+      .update({ active: nextActive })
+      .eq('id', pkg.id);
+
+    if (error) {
+      setErrorMsg(`Erro ao alterar status do pacote: ${error.message}`);
+      return;
+    }
+
+    setTokenPackages((prev) =>
+      prev.map((item) => (item.id === pkg.id ? { ...item, active: nextActive } : item))
+    );
+  };
+
+  const handleDeletePackage = async (pkgId: string) => {
+    if (!supabase) return;
+    setErrorMsg('');
+    const { error } = await supabase.from('token_packages').delete().eq('id', pkgId);
+    if (error) {
+      setErrorMsg(`Erro ao excluir pacote: ${error.message}`);
+      return;
+    }
+    setTokenPackages((prev) => prev.filter((item) => item.id !== pkgId));
+    if (editingPackage?.id === pkgId) {
+      setEditingPackage(null);
+    }
+    setFeedback('Pacote removido.');
+  };
+
   const uploadFilesToStorage = async (files: FileList | File[]): Promise<string[]> => {
     if (!supabase) {
       setErrorMsg('Cliente Supabase não inicializado. Confira as variáveis de ambiente na Vercel.');
@@ -267,6 +529,7 @@ export default function AdminPage() {
     try {
       const parsedPrice = Math.max(0, parseFloat(albumPrice.replace(',', '.')) || 0);
       const parsedTokens = Math.max(0, parseInt(tokenPrice, 10) || 0);
+      const isVideo = /\.(mp4|webm|mov|m4v|ogg)(\?|$)/i.test(mainMedia);
 
       const { data: createdPost, error: postError } = await supabase
         .from('posts')
@@ -275,6 +538,8 @@ export default function AdminPage() {
             title: title.trim() || 'Álbum Exclusivo',
             description: description.trim(),
             media_url: mainMedia,
+            media_type: isVideo ? 'video' : 'image',
+            album_name: title.trim() || 'Geral',
             is_album: isAlbum,
             album_price: parsedPrice,
             token_price: parsedTokens,
@@ -447,11 +712,13 @@ export default function AdminPage() {
       const nextCover = editingItems[0]?.media_url || editingPost.media_url;
       const parsedPrice = Math.max(0, Number(editingPost.album_price) || 0);
       const parsedTokens = Math.max(0, Number(editingPost.token_price) || 0);
+      const cleanTitle = editingPost.title.trim() || 'Publicação';
 
       const { error: updateErr } = await supabase
         .from('posts')
         .update({
-          title: editingPost.title.trim() || 'Publicação',
+          title: cleanTitle,
+          album_name: cleanTitle,
           description: editingPost.description || '',
           media_url: nextCover,
           is_album: editingPost.is_album,
@@ -551,6 +818,14 @@ export default function AdminPage() {
   }
 
   const currentItem = MENU_ITEMS.find((m) => m.id === activeTab)!;
+  const effectivePreviewTokens = Math.max(
+    tokenSettings.min_tokens_purchase,
+    Number(previewTokensQty) || tokenSettings.min_tokens_purchase
+  );
+  const previewBonusTokens = Math.floor(
+    (effectivePreviewTokens * (Number(tokenSettings.bonus_percent) || 0)) / 100
+  );
+  const previewTotalBrl = effectivePreviewTokens * (Number(tokenSettings.unit_price_brl) || 0);
 
   return (
     <div className="min-h-screen bg-[#050505] text-white flex flex-col md:flex-row">
@@ -1206,7 +1481,506 @@ export default function AdminPage() {
           </div>
         )}
 
-        {activeTab !== 'posts' && activeTab !== 'feed_manager' && (
+        {activeTab === 'tokens' && (
+          <div className="space-y-6">
+            <div className="flex items-center justify-between bg-neutral-900 border border-neutral-800 rounded-2xl p-3.5">
+              <span className="text-xs font-bold text-neutral-300">
+                Controle completo de preços, compra mínima, bônus e popup de compra
+              </span>
+              <button
+                type="button"
+                onClick={fetchTokenConfig}
+                className="text-xs text-neutral-300 hover:text-white bg-neutral-950 border border-neutral-800 px-3 py-1.5 rounded-xl font-bold"
+              >
+                ↻ Recarregar
+              </button>
+            </div>
+
+            {loadingTokens ? (
+              <div className="bg-neutral-900 border border-neutral-800 rounded-3xl p-6 text-xs text-neutral-400">
+                Carregando configurações de tokens...
+              </div>
+            ) : (
+              <>
+                <form
+                  onSubmit={handleSaveTokenSettings}
+                  className="bg-neutral-900 border border-neutral-800 rounded-3xl p-6 space-y-4"
+                >
+                  <h2 className="text-base font-black text-yellow-400">
+                    ⚙️ Regras de Tokens & Popup de Compra
+                  </h2>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+                    <div>
+                      <label className="block text-xs font-bold text-green-400 mb-1">
+                        Valor Base por Token (R$)
+                      </label>
+                      <input
+                        type="number"
+                        step="0.01"
+                        min="0.01"
+                        value={tokenSettings.unit_price_brl}
+                        onChange={(e) =>
+                          setTokenSettings((prev) => ({
+                            ...prev,
+                            unit_price_brl: Number(e.target.value)
+                          }))
+                        }
+                        className="w-full bg-neutral-950 border border-neutral-800 rounded-xl px-3 py-2 text-xs text-white"
+                      />
+                    </div>
+
+                    <div>
+                      <label className="block text-xs font-bold text-yellow-400 mb-1">
+                        Compra Mínima (Tokens)
+                      </label>
+                      <input
+                        type="number"
+                        min="1"
+                        value={tokenSettings.min_tokens_purchase}
+                        onChange={(e) =>
+                          setTokenSettings((prev) => ({
+                            ...prev,
+                            min_tokens_purchase: Number(e.target.value)
+                          }))
+                        }
+                        className="w-full bg-neutral-950 border border-neutral-800 rounded-xl px-3 py-2 text-xs text-white"
+                      />
+                    </div>
+
+                    <div>
+                      <label className="block text-xs font-bold text-pink-400 mb-1">
+                        Tokens Iniciais (Cadastro)
+                      </label>
+                      <input
+                        type="number"
+                        min="0"
+                        value={tokenSettings.welcome_tokens}
+                        onChange={(e) =>
+                          setTokenSettings((prev) => ({
+                            ...prev,
+                            welcome_tokens: Number(e.target.value)
+                          }))
+                        }
+                        className="w-full bg-neutral-950 border border-neutral-800 rounded-xl px-3 py-2 text-xs text-white"
+                      />
+                    </div>
+
+                    <div>
+                      <label className="block text-xs font-bold text-cyan-400 mb-1">
+                        Bônus em Recarga (%)
+                      </label>
+                      <input
+                        type="number"
+                        min="0"
+                        max="200"
+                        value={tokenSettings.bonus_percent}
+                        onChange={(e) =>
+                          setTokenSettings((prev) => ({
+                            ...prev,
+                            bonus_percent: Number(e.target.value)
+                          }))
+                        }
+                        className="w-full bg-neutral-950 border border-neutral-800 rounded-xl px-3 py-2 text-xs text-white"
+                      />
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                    <div>
+                      <label className="block text-xs font-bold text-neutral-300 mb-1">
+                        Título do Popup de Compra
+                      </label>
+                      <input
+                        type="text"
+                        value={tokenSettings.popup_title}
+                        onChange={(e) =>
+                          setTokenSettings((prev) => ({
+                            ...prev,
+                            popup_title: e.target.value
+                          }))
+                        }
+                        className="w-full bg-neutral-950 border border-neutral-800 rounded-xl px-3 py-2 text-xs text-white"
+                      />
+                    </div>
+
+                    <div>
+                      <label className="block text-xs font-bold text-neutral-300 mb-1">
+                        Subtítulo / Mensagem do Popup
+                      </label>
+                      <input
+                        type="text"
+                        value={tokenSettings.popup_subtitle}
+                        onChange={(e) =>
+                          setTokenSettings((prev) => ({
+                            ...prev,
+                            popup_subtitle: e.target.value
+                          }))
+                        }
+                        className="w-full bg-neutral-950 border border-neutral-800 rounded-xl px-3 py-2 text-xs text-white"
+                      />
+                    </div>
+                  </div>
+
+                  <label className="flex items-center gap-2 text-xs font-bold text-neutral-200 cursor-pointer pt-1">
+                    <input
+                      type="checkbox"
+                      checked={tokenSettings.allow_custom_amount}
+                      onChange={(e) =>
+                        setTokenSettings((prev) => ({
+                          ...prev,
+                          allow_custom_amount: e.target.checked
+                        }))
+                      }
+                      className="accent-yellow-500"
+                    />
+                    Permitir que o usuário digite uma quantidade avulsa (respeitando a compra mínima)
+                  </label>
+
+                  <div className="flex justify-end">
+                    <button
+                      type="submit"
+                      disabled={savingTokenSettings}
+                      className="px-5 py-2.5 bg-gradient-to-r from-yellow-500 to-amber-600 text-black rounded-xl text-xs font-black hover:opacity-90 transition disabled:opacity-50"
+                    >
+                      {savingTokenSettings ? 'Salvando...' : 'Salvar Regras de Tokens'}
+                    </button>
+                  </div>
+                </form>
+
+                <div className="bg-neutral-900 border border-neutral-800 rounded-3xl p-6 space-y-5">
+                  <h2 className="text-base font-black text-pink-400">
+                    📦 Pacotes de Tokens no Popup
+                  </h2>
+
+                  <form
+                    onSubmit={editingPackage ? handleSaveEditedPackage : handleCreatePackage}
+                    className="bg-neutral-950 border border-neutral-800 rounded-2xl p-4 space-y-4"
+                  >
+                    <div className="flex items-center justify-between">
+                      <span className="text-xs font-black text-white">
+                        {editingPackage
+                          ? `Editando pacote: ${editingPackage.label}`
+                          : '+ Novo Pacote de Tokens'}
+                      </span>
+                      {editingPackage && (
+                        <button
+                          type="button"
+                          onClick={() => setEditingPackage(null)}
+                          className="text-xs text-neutral-400 hover:text-white font-bold"
+                        >
+                          Cancelar edição ✕
+                        </button>
+                      )}
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+                      <div>
+                        <label className="block text-[11px] font-bold text-neutral-400 mb-1">
+                          Nome do Pacote
+                        </label>
+                        <input
+                          type="text"
+                          placeholder="Ex: Turbo"
+                          value={editingPackage ? editingPackage.label : pkgLabel}
+                          onChange={(e) =>
+                            editingPackage
+                              ? setEditingPackage({ ...editingPackage, label: e.target.value })
+                              : setPkgLabel(e.target.value)
+                          }
+                          className="w-full bg-neutral-900 border border-neutral-800 rounded-xl px-3 py-2 text-xs text-white"
+                        />
+                      </div>
+
+                      <div>
+                        <label className="block text-[11px] font-bold text-yellow-400 mb-1">
+                          Quantidade de Tokens
+                        </label>
+                        <input
+                          type="number"
+                          min="1"
+                          value={editingPackage ? editingPackage.tokens_amount : pkgTokens}
+                          onChange={(e) =>
+                            editingPackage
+                              ? setEditingPackage({
+                                  ...editingPackage,
+                                  tokens_amount: Number(e.target.value)
+                                })
+                              : setPkgTokens(e.target.value)
+                          }
+                          className="w-full bg-neutral-900 border border-neutral-800 rounded-xl px-3 py-2 text-xs text-white"
+                        />
+                      </div>
+
+                      <div>
+                        <label className="block text-[11px] font-bold text-green-400 mb-1">
+                          Preço do Pacote (R$)
+                        </label>
+                        <input
+                          type="number"
+                          step="0.01"
+                          min="0"
+                          value={editingPackage ? editingPackage.price_brl : pkgPrice}
+                          onChange={(e) =>
+                            editingPackage
+                              ? setEditingPackage({
+                                  ...editingPackage,
+                                  price_brl: Number(e.target.value)
+                                })
+                              : setPkgPrice(e.target.value)
+                          }
+                          className="w-full bg-neutral-900 border border-neutral-800 rounded-xl px-3 py-2 text-xs text-white"
+                        />
+                      </div>
+
+                      <div>
+                        <label className="block text-[11px] font-bold text-purple-400 mb-1">
+                          Selo / Etiqueta (opcional)
+                        </label>
+                        <input
+                          type="text"
+                          placeholder="Ex: Mais vendido"
+                          value={editingPackage ? editingPackage.badge || '' : pkgBadge}
+                          onChange={(e) =>
+                            editingPackage
+                              ? setEditingPackage({ ...editingPackage, badge: e.target.value })
+                              : setPkgBadge(e.target.value)
+                          }
+                          className="w-full bg-neutral-900 border border-neutral-800 rounded-xl px-3 py-2 text-xs text-white"
+                        />
+                      </div>
+                    </div>
+
+                    <div className="flex flex-wrap items-center justify-between gap-3">
+                      <div className="flex flex-wrap gap-4 text-xs font-bold">
+                        <label className="flex items-center gap-1.5 text-pink-400 cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={editingPackage ? editingPackage.is_popular : pkgPopular}
+                            onChange={(e) =>
+                              editingPackage
+                                ? setEditingPackage({
+                                    ...editingPackage,
+                                    is_popular: e.target.checked
+                                  })
+                                : setPkgPopular(e.target.checked)
+                            }
+                            className="accent-pink-500"
+                          />
+                          Destaque / Popular
+                        </label>
+
+                        <label className="flex items-center gap-1.5 text-green-400 cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={editingPackage ? editingPackage.active : pkgActive}
+                            onChange={(e) =>
+                              editingPackage
+                                ? setEditingPackage({ ...editingPackage, active: e.target.checked })
+                                : setPkgActive(e.target.checked)
+                            }
+                            className="accent-green-500"
+                          />
+                          Ativo no Popup
+                        </label>
+                      </div>
+
+                      <button
+                        type="submit"
+                        disabled={savingPackage}
+                        className="px-4 py-2 bg-gradient-to-r from-pink-600 to-purple-600 rounded-xl text-xs font-black hover:opacity-90 transition disabled:opacity-50"
+                      >
+                        {savingPackage
+                          ? 'Salvando...'
+                          : editingPackage
+                            ? 'Salvar Pacote'
+                            : '+ Adicionar Pacote'}
+                      </button>
+                    </div>
+                  </form>
+
+                  <div className="space-y-2.5">
+                    {tokenPackages.length === 0 ? (
+                      <p className="text-xs text-neutral-400">
+                        Nenhum pacote cadastrado ainda. Adicione o primeiro acima.
+                      </p>
+                    ) : (
+                      tokenPackages.map((pkg) => {
+                        const bonus = Math.floor(
+                          (Number(pkg.tokens_amount) * (Number(tokenSettings.bonus_percent) || 0)) /
+                            100
+                        );
+                        return (
+                          <div
+                            key={pkg.id}
+                            className="flex flex-wrap items-center justify-between gap-3 bg-neutral-950 border border-neutral-800 rounded-2xl p-3.5"
+                          >
+                            <div>
+                              <div className="flex flex-wrap items-center gap-2">
+                                <span className="text-xs font-black text-white">{pkg.label}</span>
+                                <span className="text-xs font-bold text-yellow-400">
+                                  {pkg.tokens_amount} tokens
+                                  {bonus > 0 ? ` (+${bonus} bônus)` : ''}
+                                </span>
+                                <span className="text-xs font-bold text-green-400">
+                                  R$ {Number(pkg.price_brl || 0).toFixed(2).replace('.', ',')}
+                                </span>
+                                {pkg.badge && (
+                                  <span className="text-[10px] font-bold bg-pink-500/15 text-pink-300 px-2 py-0.5 rounded-full">
+                                    {pkg.badge}
+                                  </span>
+                                )}
+                                {pkg.is_popular && (
+                                  <span className="text-[10px] font-bold bg-purple-500/20 text-purple-300 px-2 py-0.5 rounded-full">
+                                    DESTAQUE
+                                  </span>
+                                )}
+                                <span
+                                  className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${
+                                    pkg.active
+                                      ? 'bg-green-500/15 text-green-300'
+                                      : 'bg-neutral-800 text-neutral-400'
+                                  }`}
+                                >
+                                  {pkg.active ? 'ATIVO' : 'PAUSADO'}
+                                </span>
+                              </div>
+                            </div>
+
+                            <div className="flex items-center gap-2">
+                              <button
+                                type="button"
+                                onClick={() => handleTogglePackageActive(pkg)}
+                                className="px-2.5 py-1.5 rounded-xl text-xs font-bold bg-neutral-900 border border-neutral-800 text-neutral-300 hover:text-white"
+                              >
+                                {pkg.active ? 'Pausar' : 'Ativar'}
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setEditingPackage(pkg)}
+                                className="px-2.5 py-1.5 rounded-xl text-xs font-bold bg-neutral-800 hover:bg-neutral-700 text-white"
+                              >
+                                Editar
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => handleDeletePackage(pkg.id)}
+                                className="px-2.5 py-1.5 rounded-xl text-xs font-bold bg-red-500/15 hover:bg-red-500/25 text-red-400"
+                              >
+                                Excluir
+                              </button>
+                            </div>
+                          </div>
+                        );
+                      })
+                    )}
+                  </div>
+                </div>
+
+                {/* Prévia ao vivo do Popup de Compra */}
+                <div className="bg-neutral-900 border border-neutral-800 rounded-3xl p-6 space-y-4">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <h2 className="text-base font-black text-white">
+                        👁️ Prévia do Popup de Compra
+                      </h2>
+                      <p className="text-xs text-neutral-400">
+                        Veja como o modal de recarga fica com as regras atuais
+                      </p>
+                    </div>
+                    <span className="text-[11px] font-bold text-yellow-400 bg-yellow-500/10 border border-yellow-500/25 px-3 py-1 rounded-full">
+                      Mínimo: {tokenSettings.min_tokens_purchase} tokens
+                    </span>
+                  </div>
+
+                  <div className="bg-neutral-950 border border-neutral-800 rounded-3xl p-5 max-w-xl space-y-4">
+                    <div>
+                      <h3 className="text-base font-black text-white">
+                        {tokenSettings.popup_title}
+                      </h3>
+                      <p className="text-xs text-neutral-400 mt-1">
+                        {tokenSettings.popup_subtitle}
+                      </p>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                      {tokenPackages
+                        .filter((p) => p.active)
+                        .map((pkg) => {
+                          const pkgBonus = Math.floor(
+                            (Number(pkg.tokens_amount) * (Number(tokenSettings.bonus_percent) || 0)) /
+                              100
+                          );
+                          return (
+                            <button
+                              key={pkg.id}
+                              type="button"
+                              onClick={() => setPreviewTokensQty(pkg.tokens_amount)}
+                              className={`text-left rounded-2xl p-3 border transition ${
+                                pkg.is_popular
+                                  ? 'bg-pink-600/15 border-pink-500/60'
+                                  : 'bg-neutral-900 border-neutral-800 hover:border-neutral-700'
+                              }`}
+                            >
+                              <div className="flex items-center justify-between gap-1">
+                                <span className="text-[11px] font-black text-white">
+                                  {pkg.label}
+                                </span>
+                                {pkg.badge && (
+                                  <span className="text-[9px] font-bold bg-pink-600 text-white px-1.5 py-0.5 rounded-full">
+                                    {pkg.badge}
+                                  </span>
+                                )}
+                              </div>
+                              <p className="text-sm font-black text-yellow-400 mt-1">
+                                {pkg.tokens_amount} tokens
+                              </p>
+                              {pkgBonus > 0 && (
+                                <p className="text-[10px] font-bold text-cyan-400">
+                                  +{pkgBonus} tokens bônus
+                                </p>
+                              )}
+                              <p className="text-xs font-bold text-green-400 mt-1">
+                                R$ {Number(pkg.price_brl || 0).toFixed(2).replace('.', ',')}
+                              </p>
+                            </button>
+                          );
+                        })}
+                    </div>
+
+                    {tokenSettings.allow_custom_amount && (
+                      <div className="flex flex-wrap items-center justify-between gap-3 bg-neutral-900 border border-neutral-800 rounded-2xl p-3">
+                        <div className="flex items-center gap-2">
+                          <label className="text-xs font-bold text-neutral-300">
+                            Quantidade:
+                          </label>
+                          <input
+                            type="number"
+                            min={tokenSettings.min_tokens_purchase}
+                            value={effectivePreviewTokens}
+                            onChange={(e) => setPreviewTokensQty(Number(e.target.value))}
+                            className="w-24 bg-neutral-950 border border-neutral-800 rounded-xl px-2.5 py-1.5 text-xs font-bold text-white"
+                          />
+                        </div>
+                        <div className="text-right">
+                          <p className="text-xs font-black text-green-400">
+                            Total: R$ {previewTotalBrl.toFixed(2).replace('.', ',')}
+                          </p>
+                          <p className="text-[11px] font-bold text-yellow-400">
+                            Recebe: {effectivePreviewTokens + previewBonusTokens} tokens
+                            {previewBonusTokens > 0 ? ` (${previewBonusTokens} bônus)` : ''}
+                          </p>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                </div>
+              </>
+            )}
+          </div>
+        )}
+
+        {activeTab !== 'posts' && activeTab !== 'feed_manager' && activeTab !== 'tokens' && (
           <div className="bg-neutral-900/80 border border-neutral-800 rounded-3xl p-6 text-xs text-neutral-300">
             Módulo <strong className="text-white">{currentItem.label}</strong> pronto para entrar na
             próxima etapa.
