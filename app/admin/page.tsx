@@ -3,6 +3,7 @@
 import { useState, useEffect } from 'react';
 import Link from 'next/link';
 import { createClient } from '@/utils/supabase/client';
+export const dynamic = 'force-dynamic';
 
 type AdminTab =
   | 'overview'
