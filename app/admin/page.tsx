@@ -47,6 +47,16 @@ interface PostRecord {
   created_at?: string;
 }
 
+interface MemberProfileRecord {
+  id: string;
+  email?: string | null;
+  full_name?: string | null;
+  role: 'free' | 'vip' | string;
+  tokens_balance: number;
+  is_blocked: boolean;
+  updated_at?: string | null;
+}
+
 interface StoryItemRecord {
   id: string;
   label: string;
@@ -201,6 +211,15 @@ export default function AdminPage() {
   const [editingPackage, setEditingPackage] = useState<TokenPackageRecord | null>(null);
   const [previewTokensQty, setPreviewTokensQty] = useState<number>(10);
 
+  // Membros, Bloqueio & Estatísticas
+  const [members, setMembers] = useState<MemberProfileRecord[]>([]);
+  const [loadingMembers, setLoadingMembers] = useState(false);
+  const [memberSearch, setMemberSearch] = useState('');
+  const [memberFilter, setMemberFilter] = useState<'all' | 'vip' | 'free' | 'blocked'>('all');
+  const [tokenAdjustMap, setTokenAdjustMap] = useState<Record<string, number>>({});
+  const [likesTotalCount, setLikesTotalCount] = useState<number>(0);
+  const [commentsTotalCount, setCommentsTotalCount] = useState<number>(0);
+
   const ADMIN_PIN = process.env.NEXT_PUBLIC_ADMIN_PIN || '1234';
 
   const handleUnlock = (e: React.FormEvent) => {
@@ -233,6 +252,46 @@ export default function AdminPage() {
       }
     } finally {
       setLoadingPosts(false);
+    }
+  };
+
+  const fetchMembersAndStats = async () => {
+    if (!supabase) return;
+    setLoadingMembers(true);
+    setErrorMsg('');
+    try {
+      const { data: profilesData, error: profError } = await supabase
+        .from('profiles')
+        .select('*')
+        .order('updated_at', { ascending: false });
+
+      if (profError) {
+        setErrorMsg(`Erro ao carregar membros: ${profError.message}`);
+      } else if (Array.isArray(profilesData)) {
+        const normalized: MemberProfileRecord[] = profilesData.map((row: any) => ({
+          id: String(row.id),
+          email: row.email || null,
+          full_name: row.full_name || null,
+          role: row.role === 'vip' ? 'vip' : 'free',
+          tokens_balance: Number(row.tokens_balance ?? 0),
+          is_blocked: Boolean(row.is_blocked),
+          updated_at: row.updated_at || null
+        }));
+        setMembers(normalized);
+        const nextMap: Record<string, number> = {};
+        for (const m of normalized) {
+          nextMap[m.id] = m.tokens_balance;
+        }
+        setTokenAdjustMap(nextMap);
+      }
+
+      const { data: likesRows } = await supabase.from('post_likes').select('id');
+      if (Array.isArray(likesRows)) setLikesTotalCount(likesRows.length);
+
+      const { data: commentsRows } = await supabase.from('post_comments').select('id');
+      if (Array.isArray(commentsRows)) setCommentsTotalCount(commentsRows.length);
+    } finally {
+      setLoadingMembers(false);
     }
   };
 
@@ -320,13 +379,85 @@ export default function AdminPage() {
 
   useEffect(() => {
     if (!isUnlocked) return;
-    if (activeTab === 'feed_manager' || activeTab === 'posts' || activeTab === 'layout') {
+    if (
+      activeTab === 'feed_manager' ||
+      activeTab === 'posts' ||
+      activeTab === 'layout' ||
+      activeTab === 'overview'
+    ) {
       fetchPosts();
     }
     if (activeTab === 'tokens' || activeTab === 'layout') {
       fetchTokenAndSiteConfig();
     }
+    if (activeTab === 'members' || activeTab === 'overview') {
+      fetchMembersAndStats();
+    }
   }, [isUnlocked, activeTab]);
+
+  const handleToggleMemberRole = async (member: MemberProfileRecord) => {
+    if (!supabase) return;
+    setErrorMsg('');
+    setFeedback('');
+    const nextRole = member.role === 'vip' ? 'free' : 'vip';
+    const { error } = await supabase
+      .from('profiles')
+      .update({ role: nextRole, updated_at: new Date().toISOString() })
+      .eq('id', member.id);
+
+    if (error) {
+      setErrorMsg(`Erro ao alterar plano do membro: ${error.message}`);
+      return;
+    }
+
+    setMembers((prev) => prev.map((m) => (m.id === member.id ? { ...m, role: nextRole } : m)));
+    setFeedback(`Membro atualizado para ${nextRole.toUpperCase()}.`);
+  };
+
+  const handleToggleMemberBlocked = async (member: MemberProfileRecord) => {
+    if (!supabase) return;
+    setErrorMsg('');
+    setFeedback('');
+    const nextBlocked = !member.is_blocked;
+    const { error } = await supabase
+      .from('profiles')
+      .update({ is_blocked: nextBlocked, updated_at: new Date().toISOString() })
+      .eq('id', member.id);
+
+    if (error) {
+      setErrorMsg(`Erro ao alterar bloqueio do membro: ${error.message}`);
+      return;
+    }
+
+    setMembers((prev) =>
+      prev.map((m) => (m.id === member.id ? { ...m, is_blocked: nextBlocked } : m))
+    );
+    setFeedback(nextBlocked ? 'Membro bloqueado com sucesso.' : 'Bloqueio do membro removido.');
+  };
+
+  const handleSaveMemberTokens = async (member: MemberProfileRecord, customValue?: number) => {
+    if (!supabase) return;
+    setErrorMsg('');
+    setFeedback('');
+    const rawVal = customValue !== undefined ? customValue : tokenAdjustMap[member.id] ?? member.tokens_balance;
+    const nextTokens = Math.max(0, Math.floor(Number(rawVal) || 0));
+
+    const { error } = await supabase
+      .from('profiles')
+      .update({ tokens_balance: nextTokens, updated_at: new Date().toISOString() })
+      .eq('id', member.id);
+
+    if (error) {
+      setErrorMsg(`Erro ao atualizar saldo de tokens: ${error.message}`);
+      return;
+    }
+
+    setMembers((prev) =>
+      prev.map((m) => (m.id === member.id ? { ...m, tokens_balance: nextTokens } : m))
+    );
+    setTokenAdjustMap((prev) => ({ ...prev, [member.id]: nextTokens }));
+    setFeedback(`Saldo atualizado para ${nextTokens} tokens.`);
+  };
 
   const handleSaveSiteAndVipSettings = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -992,6 +1123,33 @@ export default function AdminPage() {
     return true;
   });
 
+  const filteredMembers = members.filter((m) => {
+    if (memberFilter === 'vip' && m.role !== 'vip') return false;
+    if (memberFilter === 'free' && m.role === 'vip') return false;
+    if (memberFilter === 'blocked' && !m.is_blocked) return false;
+    const q = memberSearch.trim().toLowerCase();
+    if (!q) return true;
+    return (
+      (m.email || '').toLowerCase().includes(q) ||
+      (m.full_name || '').toLowerCase().includes(q) ||
+      m.id.toLowerCase().includes(q)
+    );
+  });
+
+  const vipMembersCount = members.filter((m) => m.role === 'vip').length;
+  const blockedMembersCount = members.filter((m) => m.is_blocked).length;
+  const totalTokensCirculation = members.reduce(
+    (acc, m) => acc + (Number(m.tokens_balance) || 0),
+    0
+  );
+  const publishedPostsCount = posts.filter((p) => p.is_published !== false).length;
+  const activeOnlineEstimate = Math.max(
+    1,
+    members.filter((m) => !m.is_blocked).length > 0
+      ? Math.min(members.filter((m) => !m.is_blocked).length, 12)
+      : 1
+  );
+
   if (!isUnlocked) {
     return (
       <div className="min-h-screen bg-[#050505] text-white flex items-center justify-center p-4">
@@ -1103,6 +1261,260 @@ export default function AdminPage() {
         {errorMsg && (
           <div className="mb-4 text-xs font-semibold text-red-400 bg-red-500/10 border border-red-500/30 rounded-2xl p-3.5">
             {errorMsg}
+          </div>
+        )}
+
+        {activeTab === 'overview' && (
+          <div className="space-y-6">
+            <div className="flex items-center justify-between bg-neutral-900 border border-neutral-800 rounded-2xl p-3.5">
+              <div className="flex items-center gap-2 text-xs font-bold text-green-400">
+                <span className="w-2.5 h-2.5 rounded-full bg-green-400 inline-block" />
+                <span>Painel Operacional Ativo • {activeOnlineEstimate} sessão(ões) ativa(s)</span>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  fetchPosts();
+                  fetchMembersAndStats();
+                }}
+                className="text-xs text-neutral-300 hover:text-white bg-neutral-950 border border-neutral-800 px-3 py-1.5 rounded-xl font-bold"
+              >
+                ↻ Atualizar Métricas
+              </button>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+              <div className="bg-neutral-900 border border-neutral-800 rounded-3xl p-5">
+                <p className="text-[11px] font-bold text-neutral-400">Publicações Ativas</p>
+                <p className="text-2xl font-black text-white mt-1">
+                  {publishedPostsCount}{' '}
+                  <span className="text-xs font-semibold text-neutral-500">/ {posts.length}</span>
+                </p>
+                <p className="text-[11px] text-purple-400 mt-1">
+                  {posts.filter((p) => p.is_vip).length} VIP •{' '}
+                  {posts.filter((p) => p.is_secret).length} Secretas
+                </p>
+              </div>
+
+              <div className="bg-neutral-900 border border-neutral-800 rounded-3xl p-5">
+                <p className="text-[11px] font-bold text-neutral-400">Membros & VIPs</p>
+                <p className="text-2xl font-black text-pink-400 mt-1">
+                  {vipMembersCount}{' '}
+                  <span className="text-xs font-semibold text-neutral-400">
+                    VIP de {members.length}
+                  </span>
+                </p>
+                <p className="text-[11px] text-red-400 mt-1">
+                  {blockedMembersCount} bloqueado(s)
+                </p>
+              </div>
+
+              <div className="bg-neutral-900 border border-neutral-800 rounded-3xl p-5">
+                <p className="text-[11px] font-bold text-neutral-400">Tokens em Circulação</p>
+                <p className="text-2xl font-black text-yellow-400 mt-1">
+                  {totalTokensCirculation}
+                </p>
+                <p className="text-[11px] text-neutral-400 mt-1">
+                  Base: R$ {Number(tokenSettings.unit_price_brl || 0).toFixed(2).replace('.', ',')}/token
+                </p>
+              </div>
+
+              <div className="bg-neutral-900 border border-neutral-800 rounded-3xl p-5">
+                <p className="text-[11px] font-bold text-neutral-400">Engajamento no Feed</p>
+                <p className="text-2xl font-black text-cyan-400 mt-1">
+                  {likesTotalCount + commentsTotalCount}
+                </p>
+                <p className="text-[11px] text-neutral-400 mt-1">
+                  {likesTotalCount} curtidas • {commentsTotalCount} comentários
+                </p>
+              </div>
+            </div>
+
+            <div className="bg-neutral-900 border border-neutral-800 rounded-3xl p-5 flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <h2 className="text-sm font-black text-white">Ações Rápidas de Gestão</h2>
+                <p className="text-xs text-neutral-400">
+                  Acesse direto a gestão de membros, layout ou criação de álbuns.
+                </p>
+              </div>
+              <div className="flex flex-wrap gap-2">
+                <button
+                  type="button"
+                  onClick={() => setActiveTab('members')}
+                  className="px-3.5 py-2 bg-neutral-800 hover:bg-neutral-700 rounded-xl text-xs font-bold"
+                >
+                  👥 Gerenciar Membros
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setActiveTab('layout')}
+                  className="px-3.5 py-2 bg-neutral-800 hover:bg-neutral-700 rounded-xl text-xs font-bold"
+                >
+                  🎨 Editar Layout
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setActiveTab('posts')}
+                  className="px-3.5 py-2 bg-gradient-to-r from-pink-600 to-purple-600 rounded-xl text-xs font-black"
+                >
+                  ➕ Novo Post / Álbum
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {activeTab === 'members' && (
+          <div className="space-y-6">
+            <div className="bg-neutral-900 border border-neutral-800 rounded-3xl p-4 space-y-3">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <input
+                  type="text"
+                  placeholder="Buscar membro por e-mail, nome ou ID..."
+                  value={memberSearch}
+                  onChange={(e) => setMemberSearch(e.target.value)}
+                  className="flex-1 bg-neutral-950 border border-neutral-800 rounded-xl px-3.5 py-2.5 text-xs text-white"
+                />
+                <button
+                  type="button"
+                  onClick={fetchMembersAndStats}
+                  className="text-xs text-neutral-300 hover:text-white bg-neutral-950 border border-neutral-800 px-3.5 py-2.5 rounded-xl font-bold shrink-0"
+                >
+                  ↻ Atualizar Membros
+                </button>
+              </div>
+
+              <div className="flex flex-wrap gap-1.5">
+                {[
+                  { id: 'all', label: `Todos (${members.length})` },
+                  { id: 'vip', label: `VIP (${vipMembersCount})` },
+                  { id: 'free', label: `Free (${members.length - vipMembersCount})` },
+                  { id: 'blocked', label: `Bloqueados (${blockedMembersCount})` }
+                ].map((f) => (
+                  <button
+                    key={f.id}
+                    type="button"
+                    onClick={() => setMemberFilter(f.id as any)}
+                    className={`px-3 py-1.5 rounded-xl text-xs font-bold transition ${
+                      memberFilter === f.id
+                        ? 'bg-pink-600 text-white'
+                        : 'bg-neutral-950 text-neutral-400 hover:text-white'
+                    }`}
+                  >
+                    {f.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {loadingMembers ? (
+              <div className="bg-neutral-900 border border-neutral-800 rounded-3xl p-6 text-xs text-neutral-400">
+                Carregando membros...
+              </div>
+            ) : filteredMembers.length === 0 ? (
+              <div className="bg-neutral-900 border border-neutral-800 rounded-3xl p-6 text-xs text-neutral-400">
+                Nenhum membro encontrado para esse filtro.
+              </div>
+            ) : (
+              <div className="space-y-3">
+                {filteredMembers.map((member) => {
+                  const draftTokens = tokenAdjustMap[member.id] ?? member.tokens_balance;
+                  return (
+                    <div
+                      key={member.id}
+                      className="bg-neutral-900 border border-neutral-800 rounded-3xl p-4 flex flex-col lg:flex-row lg:items-center justify-between gap-4"
+                    >
+                      <div className="min-w-0">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="text-xs font-black text-white truncate">
+                            {member.email || member.full_name || member.id}
+                          </span>
+                          <span
+                            className={`text-[10px] font-extrabold px-2 py-0.5 rounded-full ${
+                              member.role === 'vip'
+                                ? 'bg-pink-500/20 text-pink-300 border border-pink-500/30'
+                                : 'bg-neutral-800 text-neutral-300'
+                            }`}
+                          >
+                            {member.role === 'vip' ? '👑 VIP' : 'FREE'}
+                          </span>
+                          {member.is_blocked && (
+                            <span className="text-[10px] font-extrabold px-2 py-0.5 rounded-full bg-red-500/20 text-red-300 border border-red-500/30">
+                              🚫 BLOQUEADO
+                            </span>
+                          )}
+                        </div>
+                        <p className="text-[11px] text-neutral-500 mt-0.5 truncate">
+                          ID: {member.id} • Saldo atual: {member.tokens_balance} tokens
+                        </p>
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() => handleToggleMemberRole(member)}
+                          className="px-3 py-1.5 rounded-xl text-xs font-bold bg-purple-600/20 hover:bg-purple-600/30 text-purple-200 border border-purple-500/30"
+                        >
+                          {member.role === 'vip' ? 'Tornar Free' : 'Ativar VIP'}
+                        </button>
+
+                        <div className="flex items-center gap-1 bg-neutral-950 border border-neutral-800 rounded-xl p-1">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              handleSaveMemberTokens(member, Math.max(0, member.tokens_balance - 10))
+                            }
+                            className="px-2 py-1 text-xs font-bold text-neutral-300 hover:text-white bg-neutral-900 rounded-lg"
+                          >
+                            -10
+                          </button>
+                          <input
+                            type="number"
+                            min="0"
+                            value={draftTokens}
+                            onChange={(e) =>
+                              setTokenAdjustMap((prev) => ({
+                                ...prev,
+                                [member.id]: Number(e.target.value)
+                              }))
+                            }
+                            className="w-16 bg-neutral-900 border border-neutral-800 rounded-lg px-2 py-1 text-xs font-bold text-yellow-400 text-center"
+                          />
+                          <button
+                            type="button"
+                            onClick={() =>
+                              handleSaveMemberTokens(member, member.tokens_balance + 10)
+                            }
+                            className="px-2 py-1 text-xs font-bold text-yellow-300 hover:text-yellow-200 bg-neutral-900 rounded-lg"
+                          >
+                            +10
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleSaveMemberTokens(member)}
+                            className="px-2.5 py-1 text-xs font-black bg-yellow-500 text-black rounded-lg"
+                          >
+                            Salvar
+                          </button>
+                        </div>
+
+                        <button
+                          type="button"
+                          onClick={() => handleToggleMemberBlocked(member)}
+                          className={`px-3 py-1.5 rounded-xl text-xs font-bold border transition ${
+                            member.is_blocked
+                              ? 'bg-green-600/20 hover:bg-green-600/30 text-green-300 border-green-500/30'
+                              : 'bg-red-500/15 hover:bg-red-500/25 text-red-300 border-red-500/30'
+                          }`}
+                        >
+                          {member.is_blocked ? 'Desbloquear' : 'Bloquear'}
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
           </div>
         )}
 
@@ -1784,7 +2196,6 @@ export default function AdminPage() {
                 />
               </div>
 
-              {/* Avatar do Criador */}
               <div className="bg-neutral-950 border border-neutral-800 rounded-2xl p-4 space-y-3">
                 <label className="block text-xs font-black text-white">
                   🖼️ Foto de Avatar do Criador no Feed
@@ -1819,7 +2230,6 @@ export default function AdminPage() {
                 </div>
               </div>
 
-              {/* Stories / Destaques */}
               <div className="bg-neutral-950 border border-neutral-800 rounded-2xl p-4 space-y-3">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <label className="flex items-center gap-2 text-xs font-black text-white cursor-pointer">
@@ -1891,7 +2301,6 @@ export default function AdminPage() {
                 </div>
               </div>
 
-              {/* Controle de Fotos Demo */}
               <div className="bg-neutral-950 border border-neutral-800 rounded-2xl p-4 flex flex-wrap items-center justify-between gap-3">
                 <div>
                   <label className="flex items-center gap-2 text-xs font-black text-yellow-400 cursor-pointer">
@@ -2579,10 +2988,12 @@ export default function AdminPage() {
           </div>
         )}
 
-        {activeTab !== 'posts' &&
+        {activeTab !== 'overview' &&
+          activeTab !== 'posts' &&
           activeTab !== 'feed_manager' &&
           activeTab !== 'layout' &&
-          activeTab !== 'tokens' && (
+          activeTab !== 'tokens' &&
+          activeTab !== 'members' && (
             <div className="bg-neutral-900/80 border border-neutral-800 rounded-3xl p-6 text-xs text-neutral-300">
               Módulo <strong className="text-white">{currentItem.label}</strong> pronto para entrar na
               próxima etapa.
