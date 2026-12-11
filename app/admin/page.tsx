@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import Link from 'next/link';
 import { createClient } from '@/utils/supabase/client';
 
@@ -55,6 +55,19 @@ interface MemberProfileRecord {
   tokens_balance: number;
   is_blocked: boolean;
   updated_at?: string | null;
+}
+
+interface LiveSessionRecord {
+  session_id: string;
+  visitor_label: string;
+  role: string;
+  page_path: string;
+  city?: string | null;
+  country?: string | null;
+  latitude?: number | null;
+  longitude?: number | null;
+  started_at: string;
+  last_seen_at: string;
 }
 
 interface GiftRecord {
@@ -147,13 +160,13 @@ interface TokenPackageRecord {
 const DEFAULT_NOTIFY_EMAIL = 'diegopixcaixa01@gmail.com';
 
 const MENU_ITEMS: { id: AdminTab; label: string; icon: string; desc: string }[] = [
-  { id: 'overview', label: 'Estatísticas & Online', icon: '📊', desc: 'Membros online, entradas e métricas' },
+  { id: 'overview', label: 'Estatísticas & Online', icon: '📊', desc: 'Membros online, globo ao vivo e métricas' },
   { id: 'posts', label: 'Criar Post / Álbum', icon: '➕', desc: 'Upload do PC/celular, sequência e valores' },
   { id: 'feed_manager', label: 'Álbuns & Fotos no Feed', icon: '🗂️', desc: 'Escolher álbum, editar, blur, preço e excluir' },
   { id: 'layout', label: 'Layout & Mídia', icon: '🎨', desc: 'Avatar, stories, fotos demo e elementos do feed' },
   { id: 'tokens', label: 'VIP, Tokens & Popup', icon: '🪙', desc: 'Valor da área VIP, regras de tokens, pacotes e popup' },
   { id: 'members', label: 'Membros & Bloqueio', icon: '👥', desc: 'Controle de acesso, VIP, tokens e bloqueios' },
-  { id: 'live', label: 'Transmissão (Live)', icon: '📡', desc: 'Compartilhar live, chat com tokens e presentes' },
+  { id: 'live', label: 'Transmissão (Live)', icon: '📡', desc: 'Abrir live pelo app, câmera/mic e mostrar no feed' },
   { id: 'gifts', label: 'Presentes & Pix', icon: '🎁', desc: 'Catálogo de presentes e recarga Pix Asaas' },
   { id: 'notifications', label: 'E-mail & Pagamentos', icon: '✉️', desc: 'Avisos por e-mail em compras, mimos e tokens' }
 ];
@@ -211,6 +224,7 @@ export default function AdminPage() {
   const [isUnlocked, setIsUnlocked] = useState(false);
   const [passInput, setPassInput] = useState('');
   const [authError, setAuthError] = useState('');
+  const [isModelInviteMode, setIsModelInviteMode] = useState(false);
   const [activeTab, setActiveTab] = useState<AdminTab>('posts');
 
   const [title, setTitle] = useState('');
@@ -258,6 +272,7 @@ export default function AdminPage() {
   const [previewTokensQty, setPreviewTokensQty] = useState<number>(10);
 
   const [members, setMembers] = useState<MemberProfileRecord[]>([]);
+  const [liveSessions, setLiveSessions] = useState<LiveSessionRecord[]>([]);
   const [loadingMembers, setLoadingMembers] = useState(false);
   const [memberSearch, setMemberSearch] = useState('');
   const [memberFilter, setMemberFilter] = useState<'all' | 'vip' | 'free' | 'blocked'>('all');
@@ -265,7 +280,7 @@ export default function AdminPage() {
   const [likesTotalCount, setLikesTotalCount] = useState<number>(0);
   const [commentsTotalCount, setCommentsTotalCount] = useState<number>(0);
 
-  // Live
+  // Live + Câmera/Microfone direto no App
   const [liveSettings, setLiveSettings] = useState<LiveSettingsRecord>({
     id: 1,
     is_live: false,
@@ -274,6 +289,10 @@ export default function AdminPage() {
     vip_only: false
   });
   const [savingLive, setSavingLive] = useState(false);
+  const [cameraActive, setCameraActive] = useState(false);
+  const [cameraError, setCameraError] = useState('');
+  const localVideoRef = useRef<HTMLVideoElement | null>(null);
+  const mediaStreamRef = useRef<MediaStream | null>(null);
 
   // Presentes & Pix
   const [gifts, setGifts] = useState<GiftRecord[]>([]);
@@ -306,6 +325,63 @@ export default function AdminPage() {
 
   const ADMIN_PIN = process.env.NEXT_PUBLIC_ADMIN_PIN || '1234';
 
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const params = new URLSearchParams(window.location.search);
+    if (params.get('role') === 'modelo') {
+      setIsModelInviteMode(true);
+    }
+  }, []);
+
+  const stopCameraStream = () => {
+    if (mediaStreamRef.current) {
+      mediaStreamRef.current.getTracks().forEach((track) => track.stop());
+      mediaStreamRef.current = null;
+    }
+    if (localVideoRef.current) {
+      localVideoRef.current.srcObject = null;
+    }
+    setCameraActive(false);
+  };
+
+  const handleToggleCameraStream = async () => {
+    setCameraError('');
+    if (cameraActive) {
+      stopCameraStream();
+      return;
+    }
+
+    if (typeof navigator === 'undefined' || !navigator.mediaDevices?.getUserMedia) {
+      setCameraError('Seu navegador não suporta acesso direto à câmera/microfone.');
+      return;
+    }
+
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({
+        video: { facingMode: 'user' },
+        audio: true
+      });
+      mediaStreamRef.current = stream;
+      setCameraActive(true);
+      window.setTimeout(() => {
+        if (localVideoRef.current) {
+          localVideoRef.current.srcObject = stream;
+          localVideoRef.current.play().catch(() => {});
+        }
+      }, 60);
+    } catch (err: any) {
+      setCameraError(
+        err?.message || 'Permissão de câmera/microfone negada ou dispositivo indisponível.'
+      );
+    }
+  };
+
+  useEffect(() => {
+    return () => {
+      stopCameraStream();
+    };
+  }, []);
+
   const handleUnlock = (e: React.FormEvent) => {
     e.preventDefault();
     if (passInput.trim() === ADMIN_PIN) {
@@ -318,7 +394,9 @@ export default function AdminPage() {
 
   const fetchPosts = async () => {
     if (!supabase) {
-      setErrorMsg('Verifique as variáveis NEXT_PUBLIC_SUPABASE_URL e NEXT_PUBLIC_SUPABASE_ANON_KEY na Vercel.');
+      setErrorMsg(
+        'Verifique as variáveis NEXT_PUBLIC_SUPABASE_URL e NEXT_PUBLIC_SUPABASE_ANON_KEY na Vercel.'
+      );
       return;
     }
     setLoadingPosts(true);
@@ -369,11 +447,34 @@ export default function AdminPage() {
         setTokenAdjustMap(nextMap);
       }
 
-      const { data: likesRows } = await supabase.from('post_likes').select('id');
-      if (Array.isArray(likesRows)) setLikesTotalCount(likesRows.length);
+      try {
+        const { data: likesRows } = await supabase.from('post_likes').select('id');
+        if (Array.isArray(likesRows)) setLikesTotalCount(likesRows.length);
+      } catch {
+        // Ignora caso tabela ainda não exista
+      }
 
-      const { data: commentsRows } = await supabase.from('post_comments').select('id');
-      if (Array.isArray(commentsRows)) setCommentsTotalCount(commentsRows.length);
+      try {
+        const { data: commentsRows } = await supabase.from('post_comments').select('id');
+        if (Array.isArray(commentsRows)) setCommentsTotalCount(commentsRows.length);
+      } catch {
+        // Ignora caso tabela ainda não exista
+      }
+
+      try {
+        const cutoffIso = new Date(Date.now() - 60000).toISOString();
+        const { data: sessionRows } = await supabase
+          .from('live_sessions')
+          .select('*')
+          .gte('last_seen_at', cutoffIso)
+          .order('last_seen_at', { ascending: false });
+
+        if (Array.isArray(sessionRows)) {
+          setLiveSessions(sessionRows);
+        }
+      } catch {
+        // Ignora caso tabela live_sessions ainda não tenha sido criada
+      }
     } finally {
       setLoadingMembers(false);
     }
@@ -577,7 +678,11 @@ export default function AdminPage() {
         return;
       }
       setLiveSettings(payload);
-      setFeedback('Configurações de transmissão (Live) salvas!');
+      setFeedback(
+        payload.is_live
+          ? 'Live ATIVADA e exibida no feed para os visitantes!'
+          : 'Configurações de transmissão (Live) salvas!'
+      );
     } finally {
       setSavingLive(false);
     }
@@ -854,7 +959,8 @@ export default function AdminPage() {
         continue;
       }
 
-      const rawExt = file.name.split('.').pop()?.toLowerCase().replace(/[^a-z0-9]/g, '') || 'jpg';
+      const rawExt =
+        file.name.split('.').pop()?.toLowerCase().replace(/[^a-z0-9]/g, '') || 'jpg';
       const filePath = `uploads/${Date.now()}_${Math.random().toString(36).slice(2, 8)}.${rawExt}`;
 
       const { error: uploadError } = await supabase.storage
@@ -951,8 +1057,14 @@ export default function AdminPage() {
     try {
       const cleanUnitPrice = Math.max(0.01, Number(tokenSettings.unit_price_brl) || 1.5);
       const cleanMinTokens = Math.max(1, Math.floor(Number(tokenSettings.min_tokens_purchase) || 1));
-      const cleanWelcomeTokens = Math.max(0, Math.floor(Number(tokenSettings.welcome_tokens) || 0));
-      const cleanBonus = Math.min(200, Math.max(0, Math.floor(Number(tokenSettings.bonus_percent) || 0)));
+      const cleanWelcomeTokens = Math.max(
+        0,
+        Math.floor(Number(tokenSettings.welcome_tokens) || 0)
+      );
+      const cleanBonus = Math.min(
+        200,
+        Math.max(0, Math.floor(Number(tokenSettings.bonus_percent) || 0))
+      );
 
       const payload = {
         id: 1,
@@ -1222,7 +1334,9 @@ export default function AdminPage() {
 
         const { error: itemsError } = await supabase.from('album_items').insert(itemsPayload);
         if (itemsError) {
-          setErrorMsg(`Post criado, mas houve erro ao salvar fotos do álbum: ${itemsError.message}`);
+          setErrorMsg(
+            `Post criado, mas houve erro ao salvar fotos do álbum: ${itemsError.message}`
+          );
         }
       }
 
@@ -1365,7 +1479,9 @@ export default function AdminPage() {
 
   const removeEditingItem = (itemId: string) => {
     setEditingItems((prev) =>
-      prev.filter((item) => item.id !== itemId).map((item, idx) => ({ ...item, sort_order: idx }))
+      prev
+        .filter((item) => item.id !== itemId)
+        .map((item, idx) => ({ ...item, sort_order: idx }))
     );
   };
 
@@ -1446,6 +1562,27 @@ export default function AdminPage() {
     }
   };
 
+  const formatDuration = (startedAt: string) => {
+    const diffSec = Math.max(0, Math.floor((Date.now() - new Date(startedAt).getTime()) / 1000));
+    const mins = Math.floor(diffSec / 60);
+    const secs = diffSec % 60;
+    return mins > 0 ? `${mins}m ${secs}s` : `${secs}s`;
+  };
+
+  const projectToMap = (lat: number | null | undefined, lon: number | null | undefined, idx: number) => {
+    if (typeof lat === 'number' && typeof lon === 'number') {
+      const x = ((lon + 180) / 360) * 100;
+      const y = ((90 - lat) / 180) * 100;
+      return { x: Math.min(92, Math.max(8, x)), y: Math.min(86, Math.max(14, y)) };
+    }
+    const angle = (idx * 137.5) % 360;
+    const rad = (angle * Math.PI) / 180;
+    return {
+      x: 50 + Math.cos(rad) * 26,
+      y: 48 + Math.sin(rad) * 20
+    };
+  };
+
   const filteredPosts = posts.filter((p) => {
     if (filterMode === 'albums') return Boolean(p.is_album);
     if (filterMode === 'vip') return Boolean(p.is_vip);
@@ -1474,12 +1611,7 @@ export default function AdminPage() {
     0
   );
   const publishedPostsCount = posts.filter((p) => p.is_published !== false).length;
-  const activeOnlineEstimate = Math.max(
-    1,
-    members.filter((m) => !m.is_blocked).length > 0
-      ? Math.min(members.filter((m) => !m.is_blocked).length, 12)
-      : 1
-  );
+  const activeOnlineCount = liveSessions.length > 0 ? liveSessions.length : 1;
 
   if (!isUnlocked) {
     return (
@@ -1489,11 +1621,18 @@ export default function AdminPage() {
           className="bg-neutral-900 border border-neutral-800 rounded-3xl p-6 max-w-sm w-full shadow-2xl"
         >
           <div className="flex items-center justify-between mb-4">
-            <h1 className="text-lg font-black text-pink-400">⚙️ Admin VIP</h1>
+            <h1 className="text-lg font-black text-pink-400">
+              {isModelInviteMode ? '✨ Acesso de Modelo' : '⚙️ Admin VIP'}
+            </h1>
             <Link href="/" className="text-xs text-neutral-400 hover:text-white">
               ← Feed
             </Link>
           </div>
+          {isModelInviteMode && (
+            <div className="mb-3 bg-pink-500/10 border border-pink-500/30 rounded-2xl p-3 text-[11px] text-pink-200">
+              Área de modelos e criadoras: informe o PIN de acesso para entrar direto no painel e gerenciar posts, álbuns e transmissões ao vivo.
+            </div>
+          )}
           <p className="text-xs text-neutral-400 mb-4">
             Digite seu PIN para abrir o painel de controle.
           </p>
@@ -1598,9 +1737,53 @@ export default function AdminPage() {
         {activeTab === 'live' && (
           <form
             onSubmit={handleSaveLiveSettings}
-            className="bg-neutral-900 border border-neutral-800 rounded-3xl p-6 space-y-4"
+            className="bg-neutral-900 border border-neutral-800 rounded-3xl p-6 space-y-5"
           >
-            <h2 className="text-base font-black text-red-400">📡 Controle da Transmissão ao Vivo</h2>
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <h2 className="text-base font-black text-red-400">
+                  📡 Abrir Live pelo App & Exibir no Feed
+                </h2>
+                <p className="text-xs text-neutral-400">
+                  Ligue sua câmera/microfone direto no aplicativo ou informe um link de sala/embed e ative a exibição no feed.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={handleToggleCameraStream}
+                className={`px-4 py-2 rounded-xl text-xs font-black border transition ${
+                  cameraActive
+                    ? 'bg-red-600/20 border-red-500 text-red-300'
+                    : 'bg-pink-600/20 border-pink-500 text-pink-300 hover:bg-pink-600/30'
+                }`}
+              >
+                {cameraActive ? '⏹ Desligar Câmera do App' : '🎥 Abrir Câmera no App'}
+              </button>
+            </div>
+
+            {cameraError && (
+              <div className="text-xs font-semibold text-red-400 bg-red-500/10 border border-red-500/30 rounded-2xl p-3">
+                {cameraError}
+              </div>
+            )}
+
+            {cameraActive && (
+              <div className="bg-neutral-950 border border-neutral-800 rounded-2xl p-4 space-y-2">
+                <div className="flex items-center justify-between text-xs">
+                  <span className="font-bold text-green-400">● Câmera ativa no dispositivo</span>
+                  <span className="text-neutral-400">
+                    Lembre de marcar &quot;Transmissão AO VIVO ativada no Feed&quot; e salvar abaixo
+                  </span>
+                </div>
+                <video
+                  ref={localVideoRef}
+                  autoPlay
+                  playsInline
+                  muted
+                  className="w-full max-h-72 rounded-xl bg-black object-cover"
+                />
+              </div>
+            )}
 
             <div className="flex flex-wrap gap-6 text-xs font-bold">
               <label className="flex items-center gap-2 text-green-400 cursor-pointer">
@@ -1645,7 +1828,7 @@ export default function AdminPage() {
 
               <div>
                 <label className="block text-xs font-bold text-neutral-300 mb-1">
-                  Link da Transmissão / Sala / Embed
+                  Link da Transmissão / Sala / Embed (opcional)
                 </label>
                 <input
                   type="text"
@@ -1665,7 +1848,7 @@ export default function AdminPage() {
                 disabled={savingLive}
                 className="px-5 py-2.5 bg-gradient-to-r from-pink-600 to-purple-600 rounded-xl text-xs font-black hover:opacity-90 transition disabled:opacity-50"
               >
-                {savingLive ? 'Salvando...' : 'Salvar Transmissão'}
+                {savingLive ? 'Salvando...' : 'Salvar e Mostrar no Feed'}
               </button>
             </div>
           </form>
@@ -1997,8 +2180,8 @@ export default function AdminPage() {
           <div className="space-y-6">
             <div className="flex items-center justify-between bg-neutral-900 border border-neutral-800 rounded-2xl p-3.5">
               <div className="flex items-center gap-2 text-xs font-bold text-green-400">
-                <span className="w-2.5 h-2.5 rounded-full bg-green-400 inline-block" />
-                <span>Painel Operacional Ativo • {activeOnlineEstimate} sessão(ões) ativa(s)</span>
+                <span className="w-2.5 h-2.5 rounded-full bg-green-400 inline-block animate-pulse" />
+                <span>Painel Operacional Ativo • {activeOnlineCount} sessão(ões) online agora</span>
               </div>
               <button
                 type="button"
@@ -2059,1664 +2242,15 @@ export default function AdminPage() {
               </div>
             </div>
 
-            <div className="bg-neutral-900 border border-neutral-800 rounded-3xl p-5 flex flex-wrap items-center justify-between gap-3">
-              <div>
-                <h2 className="text-sm font-black text-white">Ações Rápidas de Gestão</h2>
-                <p className="text-xs text-neutral-400">
-                  Acesse direto a gestão de membros, layout ou criação de álbuns.
-                </p>
-              </div>
-              <div className="flex flex-wrap gap-2">
-                <button
-                  type="button"
-                  onClick={() => setActiveTab('members')}
-                  className="px-3.5 py-2 bg-neutral-800 hover:bg-neutral-700 rounded-xl text-xs font-bold"
-                >
-                  👥 Gerenciar Membros
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setActiveTab('layout')}
-                  className="px-3.5 py-2 bg-neutral-800 hover:bg-neutral-700 rounded-xl text-xs font-bold"
-                >
-                  🎨 Editar Layout
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setActiveTab('posts')}
-                  className="px-3.5 py-2 bg-gradient-to-r from-pink-600 to-purple-600 rounded-xl text-xs font-black"
-                >
-                  ➕ Novo Post / Álbum
-                </button>
-              </div>
-            </div>
-          </div>
-        )}
-
-        {activeTab === 'members' && (
-          <div className="space-y-6">
-            <div className="bg-neutral-900 border border-neutral-800 rounded-3xl p-4 space-y-3">
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                <input
-                  type="text"
-                  placeholder="Buscar membro por e-mail, nome ou ID..."
-                  value={memberSearch}
-                  onChange={(e) => setMemberSearch(e.target.value)}
-                  className="flex-1 bg-neutral-950 border border-neutral-800 rounded-xl px-3.5 py-2.5 text-xs text-white"
-                />
-                <button
-                  type="button"
-                  onClick={fetchMembersAndStats}
-                  className="text-xs text-neutral-300 hover:text-white bg-neutral-950 border border-neutral-800 px-3.5 py-2.5 rounded-xl font-bold shrink-0"
-                >
-                  ↻ Atualizar Membros
-                </button>
-              </div>
-
-              <div className="flex flex-wrap gap-1.5">
-                {[
-                  { id: 'all', label: `Todos (${members.length})` },
-                  { id: 'vip', label: `VIP (${vipMembersCount})` },
-                  { id: 'free', label: `Free (${members.length - vipMembersCount})` },
-                  { id: 'blocked', label: `Bloqueados (${blockedMembersCount})` }
-                ].map((f) => (
-                  <button
-                    key={f.id}
-                    type="button"
-                    onClick={() => setMemberFilter(f.id as any)}
-                    className={`px-3 py-1.5 rounded-xl text-xs font-bold transition ${
-                      memberFilter === f.id
-                        ? 'bg-pink-600 text-white'
-                        : 'bg-neutral-950 text-neutral-400 hover:text-white'
-                    }`}
-                  >
-                    {f.label}
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            {loadingMembers ? (
-              <div className="bg-neutral-900 border border-neutral-800 rounded-3xl p-6 text-xs text-neutral-400">
-                Carregando membros...
-              </div>
-            ) : filteredMembers.length === 0 ? (
-              <div className="bg-neutral-900 border border-neutral-800 rounded-3xl p-6 text-xs text-neutral-400">
-                Nenhum membro encontrado para esse filtro.
-              </div>
-            ) : (
-              <div className="space-y-3">
-                {filteredMembers.map((member) => {
-                  const draftTokens = tokenAdjustMap[member.id] ?? member.tokens_balance;
-                  return (
-                    <div
-                      key={member.id}
-                      className="bg-neutral-900 border border-neutral-800 rounded-3xl p-4 flex flex-col lg:flex-row lg:items-center justify-between gap-4"
-                    >
-                      <div className="min-w-0">
-                        <div className="flex flex-wrap items-center gap-2">
-                          <span className="text-xs font-black text-white truncate">
-                            {member.email || member.full_name || member.id}
-                          </span>
-                          <span
-                            className={`text-[10px] font-extrabold px-2 py-0.5 rounded-full ${
-                              member.role === 'vip'
-                                ? 'bg-pink-500/20 text-pink-300 border border-pink-500/30'
-                                : 'bg-neutral-800 text-neutral-300'
-                            }`}
-                          >
-                            {member.role === 'vip' ? '👑 VIP' : 'FREE'}
-                          </span>
-                          {member.is_blocked && (
-                            <span className="text-[10px] font-extrabold px-2 py-0.5 rounded-full bg-red-500/20 text-red-300 border border-red-500/30">
-                              🚫 BLOQUEADO
-                            </span>
-                          )}
-                        </div>
-                        <p className="text-[11px] text-neutral-500 mt-0.5 truncate">
-                          ID: {member.id} • Saldo atual: {member.tokens_balance} tokens
-                        </p>
-                      </div>
-
-                      <div className="flex flex-wrap items-center gap-2">
-                        <button
-                          type="button"
-                          onClick={() => handleToggleMemberRole(member)}
-                          className="px-3 py-1.5 rounded-xl text-xs font-bold bg-purple-600/20 hover:bg-purple-600/30 text-purple-200 border border-purple-500/30"
-                        >
-                          {member.role === 'vip' ? 'Tornar Free' : 'Ativar VIP'}
-                        </button>
-
-                        <div className="flex items-center gap-1 bg-neutral-950 border border-neutral-800 rounded-xl p-1">
-                          <button
-                            type="button"
-                            onClick={() =>
-                              handleSaveMemberTokens(member, Math.max(0, member.tokens_balance - 10))
-                            }
-                            className="px-2 py-1 text-xs font-bold text-neutral-300 hover:text-white bg-neutral-900 rounded-lg"
-                          >
-                            -10
-                          </button>
-                          <input
-                            type="number"
-                            min="0"
-                            value={draftTokens}
-                            onChange={(e) =>
-                              setTokenAdjustMap((prev) => ({
-                                ...prev,
-                                [member.id]: Number(e.target.value)
-                              }))
-                            }
-                            className="w-16 bg-neutral-900 border border-neutral-800 rounded-lg px-2 py-1 text-xs font-bold text-yellow-400 text-center"
-                          />
-                          <button
-                            type="button"
-                            onClick={() =>
-                              handleSaveMemberTokens(member, member.tokens_balance + 10)
-                            }
-                            className="px-2 py-1 text-xs font-bold text-yellow-300 hover:text-yellow-200 bg-neutral-900 rounded-lg"
-                          >
-                            +10
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => handleSaveMemberTokens(member)}
-                            className="px-2.5 py-1 text-xs font-black bg-yellow-500 text-black rounded-lg"
-                          >
-                            Salvar
-                          </button>
-                        </div>
-
-                        <button
-                          type="button"
-                          onClick={() => handleToggleMemberBlocked(member)}
-                          className={`px-3 py-1.5 rounded-xl text-xs font-bold border transition ${
-                            member.is_blocked
-                              ? 'bg-green-600/20 hover:bg-green-600/30 text-green-300 border-green-500/30'
-                              : 'bg-red-500/15 hover:bg-red-500/25 text-red-300 border-red-500/30'
-                          }`}
-                        >
-                          {member.is_blocked ? 'Desbloquear' : 'Bloquear'}
-                        </button>
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
-            )}
-          </div>
-        )}
-
-        {activeTab === 'posts' && (
-          <form
-            onSubmit={handleSavePost}
-            className="bg-neutral-900 border border-neutral-800 rounded-3xl p-6 space-y-4"
-          >
-            <h2 className="text-base font-black">Novo Post ou Álbum</h2>
-
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-              <div>
-                <label className="block text-xs font-bold text-neutral-300 mb-1">
-                  Título do Post / Álbum
-                </label>
-                <input
-                  type="text"
-                  placeholder="Ex: Ensaio Completo Praia"
-                  value={title}
-                  onChange={(e) => setTitle(e.target.value)}
-                  className="w-full bg-neutral-950 border border-neutral-800 rounded-xl px-3.5 py-2.5 text-xs text-white"
-                />
-              </div>
-
-              <div>
-                <label className="block text-xs font-bold text-neutral-300 mb-1">
-                  Descrição / Legenda
-                </label>
-                <input
-                  type="text"
-                  placeholder="Detalhes do álbum ou prévia..."
-                  value={description}
-                  onChange={(e) => setDescription(e.target.value)}
-                  className="w-full bg-neutral-950 border border-neutral-800 rounded-xl px-3.5 py-2.5 text-xs text-white"
-                />
-              </div>
-            </div>
-
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-              <div>
-                <label className="block text-xs font-bold text-green-400 mb-1">
-                  Valor do Álbum Completo (R$)
-                </label>
-                <input
-                  type="text"
-                  value={albumPrice}
-                  onChange={(e) => setAlbumPrice(e.target.value)}
-                  className="w-full bg-neutral-950 border border-neutral-800 rounded-xl px-3.5 py-2.5 text-xs text-white"
-                />
-              </div>
-
-              <div>
-                <label className="block text-xs font-bold text-yellow-400 mb-1">
-                  Custo em Tokens (desbloqueio / foto secreta)
-                </label>
-                <input
-                  type="number"
-                  value={tokenPrice}
-                  onChange={(e) => setTokenPrice(e.target.value)}
-                  className="w-full bg-neutral-950 border border-neutral-800 rounded-xl px-3.5 py-2.5 text-xs text-white"
-                />
-              </div>
-            </div>
-
-            <div className="bg-neutral-950 border border-dashed border-neutral-700 rounded-2xl p-4">
-              <label className="block text-xs font-bold text-pink-400 mb-2">
-                📱💻 Enviar Fotos / Vídeos do PC ou Celular (até {MAX_FILE_SIZE_MB}MB por arquivo)
-              </label>
-              <input
-                type="file"
-                accept="image/*,video/*"
-                multiple
-                onChange={handleCreateUpload}
-                disabled={uploading}
-                className="block w-full text-xs text-neutral-300 file:mr-3 file:py-2 file:px-3.5 file:rounded-xl file:border-0 file:text-xs file:font-bold file:bg-pink-600 file:text-white hover:file:bg-pink-500 cursor-pointer"
-              />
-              {uploading && (
-                <p className="text-xs text-yellow-400 mt-2">Enviando mídia para o Storage...</p>
-              )}
-            </div>
-
-            {albumPhotos.length > 0 && (
-              <div className="bg-neutral-950 border border-neutral-800 rounded-2xl p-4 space-y-2.5">
-                <p className="text-xs font-black text-white">
-                  ↕️ Sequência do Álbum ({albumPhotos.length} mídias) — defina ordem, capa e álbum completo
-                </p>
-                {albumPhotos.map((photo, idx) => (
-                  <div
-                    key={photo.id}
-                    className="flex flex-wrap items-center justify-between gap-2 bg-neutral-900 border border-neutral-800 rounded-xl p-2"
-                  >
-                    <div className="flex items-center gap-2.5 min-w-0">
-                      <span className="text-[11px] font-black text-neutral-400 w-5">#{idx + 1}</span>
-                      <img
-                        src={photo.media_url}
-                        alt={`Mídia ${idx + 1}`}
-                        className="w-12 h-12 rounded-lg object-cover shrink-0"
-                      />
-                      <div className="flex flex-wrap items-center gap-3 text-[11px] font-bold">
-                        <label className="flex items-center gap-1.5 text-neutral-200 cursor-pointer">
-                          <input
-                            type="checkbox"
-                            checked={photo.included_in_full_album}
-                            onChange={() => toggleDraftInclude(photo.id)}
-                            className="accent-pink-500"
-                          />
-                          Álbum completo
-                        </label>
-                        <button
-                          type="button"
-                          onClick={() => setCoverUrl(photo.media_url)}
-                          className={`px-2 py-0.5 rounded-md border text-[10px] ${
-                            coverUrl === photo.media_url
-                              ? 'bg-pink-600/25 border-pink-500 text-pink-300'
-                              : 'bg-neutral-800 border-neutral-700 text-neutral-400'
-                          }`}
-                        >
-                          {coverUrl === photo.media_url ? '★ Capa' : 'Definir Capa'}
-                        </button>
-                      </div>
-                    </div>
-
-                    <div className="flex items-center gap-1 shrink-0">
-                      <button
-                        type="button"
-                        onClick={() => moveDraftPhoto(idx, 'up')}
-                        disabled={idx === 0}
-                        className="px-2 py-1 text-xs bg-neutral-800 hover:bg-neutral-700 disabled:opacity-30 rounded-lg"
-                      >
-                        ↑
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => moveDraftPhoto(idx, 'down')}
-                        disabled={idx === albumPhotos.length - 1}
-                        className="px-2 py-1 text-xs bg-neutral-800 hover:bg-neutral-700 disabled:opacity-30 rounded-lg"
-                      >
-                        ↓
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => removeDraftPhoto(photo.id)}
-                        className="px-2 py-1 text-xs bg-red-500/15 text-red-400 hover:bg-red-500/25 rounded-lg"
-                      >
-                        ✕
-                      </button>
-                    </div>
-                  </div>
-                ))}
-              </div>
-            )}
-
-            <div className="flex flex-wrap gap-4 pt-1 text-xs font-bold">
-              <label className="flex items-center gap-2 text-purple-400 cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={isAlbum}
-                  onChange={(e) => setIsAlbum(e.target.checked)}
-                  className="accent-purple-500"
-                />
-                Álbum Completo
-              </label>
-              <label className="flex items-center gap-2 text-pink-400 cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={isVip}
-                  onChange={(e) => setIsVip(e.target.checked)}
-                  className="accent-pink-500"
-                />
-                Conteúdo VIP
-              </label>
-              <label className="flex items-center gap-2 text-yellow-400 cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={isSecret}
-                  onChange={(e) => setIsSecret(e.target.checked)}
-                  className="accent-yellow-500"
-                />
-                Foto Secreta
-              </label>
-              <label className="flex items-center gap-2 text-cyan-400 cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={forceBlur}
-                  onChange={(e) => setForceBlur(e.target.checked)}
-                  className="accent-cyan-500"
-                />
-                Aplicar Blur / Desfoque
-              </label>
-              <label className="flex items-center gap-2 text-green-400 cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={isPublished}
-                  onChange={(e) => setIsPublished(e.target.checked)}
-                  className="accent-green-500"
-                />
-                Publicado no Feed
-              </label>
-            </div>
-
-            <button
-              type="submit"
-              disabled={saving || uploading}
-              className="w-full py-3 bg-gradient-to-r from-pink-600 to-purple-600 rounded-xl text-xs font-black hover:opacity-90 transition disabled:opacity-50"
-            >
-              {saving ? 'Salvando...' : 'Publicar no Feed'}
-            </button>
-          </form>
-        )}
-
-        {activeTab === 'feed_manager' && (
-          <div className="space-y-6">
-            <div className="bg-neutral-900 border border-neutral-800 rounded-2xl p-4 space-y-3">
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                <div className="flex-1">
-                  <label className="block text-xs font-black text-pink-400 mb-1.5">
-                    🎯 Escolher Álbum ou Post para Editar
-                  </label>
-                  <select
-                    value={selectedAlbumId}
-                    onChange={(e) => handleSelectAlbumToEdit(e.target.value)}
-                    className="w-full bg-neutral-950 border border-neutral-800 rounded-xl px-3.5 py-2.5 text-xs font-bold text-white focus:outline-none focus:border-pink-500"
-                  >
-                    <option value="">Selecione um álbum ou post na lista...</option>
-                    {posts.map((p) => (
-                      <option key={p.id} value={p.id}>
-                        {p.is_album ? '📁 Álbum' : '🖼️ Post'} — {p.title} (R${' '}
-                        {Number(p.album_price || 0).toFixed(2).replace('.', ',')} •{' '}
-                        {p.token_price || 0} tokens)
-                      </option>
-                    ))}
-                  </select>
-                </div>
-
-                <button
-                  type="button"
-                  onClick={fetchPosts}
-                  className="text-xs text-neutral-300 hover:text-white bg-neutral-950 border border-neutral-800 px-3.5 py-2.5 rounded-xl font-bold self-start sm:self-end"
-                >
-                  ↻ Atualizar Lista
-                </button>
-              </div>
-
-              <div className="flex flex-wrap gap-1.5 pt-1">
-                {[
-                  { id: 'all', label: 'Todos' },
-                  { id: 'albums', label: 'Álbuns' },
-                  { id: 'vip', label: 'VIP' },
-                  { id: 'secret', label: 'Secretas' },
-                  { id: 'blur', label: 'Com Blur' }
-                ].map((f) => (
-                  <button
-                    key={f.id}
-                    type="button"
-                    onClick={() => setFilterMode(f.id as any)}
-                    className={`px-3 py-1.5 rounded-xl text-xs font-bold transition ${
-                      filterMode === f.id
-                        ? 'bg-pink-600 text-white'
-                        : 'bg-neutral-950 text-neutral-400 hover:text-white'
-                    }`}
-                  >
-                    {f.label}
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            {editingPost && (
-              <form
-                onSubmit={handleSaveEditedPost}
-                className="bg-neutral-900 border-2 border-pink-500/40 rounded-3xl p-6 space-y-4"
-              >
-                <div className="flex items-center justify-between">
-                  <h2 className="text-base font-black text-pink-400">
-                    ✏️ Editando: {editingPost.title}
-                  </h2>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setEditingPost(null);
-                      setSelectedAlbumId('');
-                    }}
-                    className="text-xs text-neutral-400 hover:text-white font-bold"
-                  >
-                    Fechar editor ✕
-                  </button>
-                </div>
-
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                  <div>
-                    <label className="block text-xs font-bold text-neutral-300 mb-1">Título</label>
-                    <input
-                      type="text"
-                      value={editingPost.title}
-                      onChange={(e) =>
-                        setEditingPost((prev) => (prev ? { ...prev, title: e.target.value } : null))
-                      }
-                      className="w-full bg-neutral-950 border border-neutral-800 rounded-xl px-3 py-2 text-xs text-white"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-xs font-bold text-neutral-300 mb-1">
-                      Descrição
-                    </label>
-                    <input
-                      type="text"
-                      value={editingPost.description || ''}
-                      onChange={(e) =>
-                        setEditingPost((prev) =>
-                          prev ? { ...prev, description: e.target.value } : null
-                        )
-                      }
-                      className="w-full bg-neutral-950 border border-neutral-800 rounded-xl px-3 py-2 text-xs text-white"
-                    />
-                  </div>
-                </div>
-
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                  <div>
-                    <label className="block text-xs font-bold text-green-400 mb-1">
-                      Valor do Álbum (R$)
-                    </label>
-                    <input
-                      type="number"
-                      step="0.01"
-                      value={editingPost.album_price}
-                      onChange={(e) =>
-                        setEditingPost((prev) =>
-                          prev ? { ...prev, album_price: Number(e.target.value) } : null
-                        )
-                      }
-                      className="w-full bg-neutral-950 border border-neutral-800 rounded-xl px-3 py-2 text-xs text-white"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-xs font-bold text-yellow-400 mb-1">
-                      Custo em Tokens
-                    </label>
-                    <input
-                      type="number"
-                      value={editingPost.token_price}
-                      onChange={(e) =>
-                        setEditingPost((prev) =>
-                          prev ? { ...prev, token_price: Number(e.target.value) } : null
-                        )
-                      }
-                      className="w-full bg-neutral-950 border border-neutral-800 rounded-xl px-3 py-2 text-xs text-white"
-                    />
-                  </div>
-                </div>
-
-                <div className="flex flex-wrap gap-4 text-xs font-bold">
-                  <label className="flex items-center gap-1.5 text-cyan-400 cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={Boolean(editingPost.force_blur)}
-                      onChange={(e) =>
-                        setEditingPost((prev) =>
-                          prev ? { ...prev, force_blur: e.target.checked } : null
-                        )
-                      }
-                      className="accent-cyan-500"
-                    />
-                    Deixar com Blur
-                  </label>
-                  <label className="flex items-center gap-1.5 text-purple-400 cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={editingPost.is_album}
-                      onChange={(e) =>
-                        setEditingPost((prev) =>
-                          prev ? { ...prev, is_album: e.target.checked } : null
-                        )
-                      }
-                      className="accent-purple-500"
-                    />
-                    Álbum Completo
-                  </label>
-                  <label className="flex items-center gap-1.5 text-pink-400 cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={editingPost.is_vip}
-                      onChange={(e) =>
-                        setEditingPost((prev) =>
-                          prev ? { ...prev, is_vip: e.target.checked } : null
-                        )
-                      }
-                      className="accent-pink-500"
-                    />
-                    VIP
-                  </label>
-                  <label className="flex items-center gap-1.5 text-yellow-400 cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={editingPost.is_secret}
-                      onChange={(e) =>
-                        setEditingPost((prev) =>
-                          prev ? { ...prev, is_secret: e.target.checked } : null
-                        )
-                      }
-                      className="accent-yellow-500"
-                    />
-                    Foto Secreta
-                  </label>
-                  <label className="flex items-center gap-1.5 text-green-400 cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={editingPost.is_published}
-                      onChange={(e) =>
-                        setEditingPost((prev) =>
-                          prev ? { ...prev, is_published: e.target.checked } : null
-                        )
-                      }
-                      className="accent-green-500"
-                    />
-                    Publicado
-                  </label>
-                </div>
-
-                <div className="bg-neutral-950 border border-neutral-800 rounded-2xl p-4 space-y-3">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <span className="text-xs font-black text-white">
-                      Fotos do Álbum ({editingItems.length})
-                    </span>
-                    <label className="text-xs bg-pink-600 hover:bg-pink-500 text-white font-bold px-3 py-1.5 rounded-xl cursor-pointer">
-                      + Adicionar do PC/Celular
-                      <input
-                        type="file"
-                        accept="image/*,video/*"
-                        multiple
-                        onChange={handleEditUploadMore}
-                        className="hidden"
-                      />
-                    </label>
-                  </div>
-
-                  {loadingItems ? (
-                    <p className="text-xs text-neutral-400">Carregando fotos do álbum...</p>
-                  ) : (
-                    editingItems.map((item, idx) => (
-                      <div
-                        key={item.id}
-                        className="flex flex-wrap items-center justify-between gap-2 bg-neutral-900 border border-neutral-800 rounded-xl p-2"
-                      >
-                        <div className="flex items-center gap-2.5">
-                          <span className="text-[11px] font-black text-neutral-400 w-5">
-                            #{idx + 1}
-                          </span>
-                          <img
-                            src={item.media_url}
-                            alt={`Item ${idx + 1}`}
-                            className="w-11 h-11 rounded-lg object-cover"
-                          />
-                          <label className="flex items-center gap-1.5 text-[11px] font-bold text-neutral-200 cursor-pointer">
-                            <input
-                              type="checkbox"
-                              checked={item.included_in_full_album}
-                              onChange={() => toggleEditingItemFullAlbum(item.id)}
-                              className="accent-pink-500"
-                            />
-                            No Álbum Completo
-                          </label>
-                        </div>
-
-                        <div className="flex items-center gap-1">
-                          <button
-                            type="button"
-                            onClick={() => moveEditingItem(idx, 'up')}
-                            disabled={idx === 0}
-                            className="px-2 py-1 text-xs bg-neutral-800 disabled:opacity-30 rounded-lg"
-                          >
-                            ↑
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => moveEditingItem(idx, 'down')}
-                            disabled={idx === editingItems.length - 1}
-                            className="px-2 py-1 text-xs bg-neutral-800 disabled:opacity-30 rounded-lg"
-                          >
-                            ↓
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => removeEditingItem(item.id)}
-                            className="px-2 py-1 text-xs bg-red-500/15 text-red-400 rounded-lg"
-                          >
-                            ✕
-                          </button>
-                        </div>
-                      </div>
-                    ))
-                  )}
-                </div>
-
-                <div className="flex justify-end gap-2">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setEditingPost(null);
-                      setSelectedAlbumId('');
-                    }}
-                    className="px-4 py-2.5 bg-neutral-800 rounded-xl text-xs font-bold"
-                  >
-                    Cancelar
-                  </button>
-                  <button
-                    type="submit"
-                    disabled={savingEdit || uploading}
-                    className="px-5 py-2.5 bg-gradient-to-r from-pink-600 to-purple-600 rounded-xl text-xs font-black disabled:opacity-50"
-                  >
-                    {savingEdit ? 'Salvando...' : 'Salvar Alterações'}
-                  </button>
-                </div>
-              </form>
-            )}
-
-            {loadingPosts ? (
-              <div className="bg-neutral-900 border border-neutral-800 rounded-3xl p-6 text-xs text-neutral-400">
-                Carregando publicações do feed...
-              </div>
-            ) : filteredPosts.length === 0 ? (
-              <div className="bg-neutral-900 border border-neutral-800 rounded-3xl p-6 text-xs text-neutral-400">
-                Nenhuma publicação encontrada nesse filtro.
-              </div>
-            ) : (
-              <div className="grid grid-cols-1 gap-4">
-                {filteredPosts.map((post) => {
-                  const hasBlur = Boolean(post.force_blur || post.is_vip || post.is_secret);
-                  return (
-                    <div
-                      key={post.id}
-                      className="bg-neutral-900 border border-neutral-800 rounded-3xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4"
-                    >
-                      <div className="flex items-center gap-3.5 min-w-0">
-                        <img
-                          src={post.media_url}
-                          alt={post.title}
-                          className={`w-16 h-16 rounded-2xl object-cover shrink-0 transition ${
-                            hasBlur ? 'blur-sm brightness-75' : ''
-                          }`}
-                        />
-                        <div className="min-w-0">
-                          <p className="text-sm font-black text-white truncate">{post.title}</p>
-                          <p className="text-xs text-neutral-400 mt-0.5">
-                            R$ {Number(post.album_price || 0).toFixed(2).replace('.', ',')} •{' '}
-                            {post.token_price || 0} tokens
-                          </p>
-                          <div className="flex flex-wrap gap-1.5 mt-2">
-                            {post.is_album && (
-                              <span className="text-[10px] font-bold bg-purple-500/15 text-purple-300 px-2 py-0.5 rounded-full">
-                                ÁLBUM
-                              </span>
-                            )}
-                            {post.is_vip && (
-                              <span className="text-[10px] font-bold bg-pink-500/15 text-pink-300 px-2 py-0.5 rounded-full">
-                                VIP
-                              </span>
-                            )}
-                            {post.is_secret && (
-                              <span className="text-[10px] font-bold bg-yellow-500/15 text-yellow-300 px-2 py-0.5 rounded-full">
-                                SECRETA
-                              </span>
-                            )}
-                            {post.force_blur && (
-                              <span className="text-[10px] font-bold bg-cyan-500/15 text-cyan-300 px-2 py-0.5 rounded-full">
-                                BLUR ATIVO
-                              </span>
-                            )}
-                            <span
-                              className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${
-                                post.is_published
-                                  ? 'bg-green-500/15 text-green-300'
-                                  : 'bg-neutral-800 text-neutral-400'
-                              }`}
-                            >
-                              {post.is_published ? 'PUBLICADO' : 'OCULTO'}
-                            </span>
-                          </div>
-                        </div>
-                      </div>
-
-                      <div className="flex flex-wrap items-center gap-2 shrink-0">
-                        <button
-                          type="button"
-                          onClick={() => handleQuickToggleField(post, 'force_blur')}
-                          className={`px-3 py-1.5 rounded-xl text-xs font-bold border transition ${
-                            post.force_blur
-                              ? 'bg-cyan-600/25 border-cyan-500 text-cyan-200'
-                              : 'bg-neutral-950 border-neutral-800 text-neutral-300 hover:bg-neutral-800'
-                          }`}
-                        >
-                          {post.force_blur ? 'Blur: Ligado' : 'Deixar Blur'}
-                        </button>
-
-                        <button
-                          type="button"
-                          onClick={() => openPostEditor(post)}
-                          className="px-3 py-1.5 rounded-xl text-xs font-bold bg-neutral-800 hover:bg-neutral-700 text-white transition"
-                        >
-                          Editar
-                        </button>
-
-                        <button
-                          type="button"
-                          onClick={() => handleDeletePost(post.id)}
-                          className="px-3 py-1.5 rounded-xl text-xs font-bold bg-red-500/15 hover:bg-red-500/25 text-red-400 transition"
-                        >
-                          Apagar
-                        </button>
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
-            )}
-          </div>
-        )}
-
-        {activeTab === 'layout' && (
-          <div className="space-y-6">
-            <form
-              onSubmit={handleSaveSiteAndVipSettings}
-              className="bg-neutral-900 border border-neutral-800 rounded-3xl p-6 space-y-5"
-            >
+            {/* Globo Ao Vivo & Tempo na Página (estilo Shopify) */}
+            <div className="bg-neutral-900 border border-neutral-800 rounded-3xl p-5 space-y-4">
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <h2 className="text-base font-black text-pink-400">
-                  🎨 Identidade, Avatar, Stories & Demos
-                </h2>
-                <button
-                  type="button"
-                  onClick={fetchTokenAndSiteConfig}
-                  className="text-xs text-neutral-300 hover:text-white bg-neutral-950 border border-neutral-800 px-3 py-1.5 rounded-xl font-bold"
-                >
-                  ↻ Recarregar
-                </button>
-              </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div>
-                  <label className="block text-xs font-bold text-neutral-300 mb-1">
-                    Nome do Site (Topo)
-                  </label>
-                  <input
-                    type="text"
-                    value={siteSettings.brand_name}
-                    onChange={(e) =>
-                      setSiteSettings((prev) => ({ ...prev, brand_name: e.target.value }))
-                    }
-                    className="w-full bg-neutral-950 border border-neutral-800 rounded-xl px-3.5 py-2 text-xs text-white"
-                  />
-                </div>
-
-                <div>
-                  <label className="block text-xs font-bold text-neutral-300 mb-1">
-                    Nome do Criador no Feed
-                  </label>
-                  <input
-                    type="text"
-                    value={siteSettings.creator_handle}
-                    onChange={(e) =>
-                      setSiteSettings((prev) => ({ ...prev, creator_handle: e.target.value }))
-                    }
-                    className="w-full bg-neutral-950 border border-neutral-800 rounded-xl px-3.5 py-2 text-xs text-white"
-                  />
-                </div>
-              </div>
-
-              <div>
-                <label className="block text-xs font-bold text-neutral-300 mb-1">
-                  Bio / Subtítulo Padrão do Feed
-                </label>
-                <input
-                  type="text"
-                  value={siteSettings.bio_text}
-                  onChange={(e) =>
-                    setSiteSettings((prev) => ({ ...prev, bio_text: e.target.value }))
-                  }
-                  className="w-full bg-neutral-950 border border-neutral-800 rounded-xl px-3.5 py-2 text-xs text-white"
-                />
-              </div>
-
-              <div className="bg-neutral-950 border border-neutral-800 rounded-2xl p-4 space-y-3">
-                <label className="block text-xs font-black text-white">
-                  🖼️ Foto de Avatar do Criador no Feed
-                </label>
-                <div className="flex flex-wrap items-center gap-4">
-                  <img
-                    src={siteSettings.avatar_url || DEFAULT_SITE_SETTINGS.avatar_url}
-                    alt="Prévia Avatar"
-                    className="w-16 h-16 rounded-full object-cover border-2 border-pink-500/50 shrink-0"
-                  />
-                  <div className="flex-1 min-w-[220px] space-y-2">
-                    <input
-                      type="text"
-                      placeholder="URL da foto de avatar ou envie do dispositivo..."
-                      value={siteSettings.avatar_url}
-                      onChange={(e) =>
-                        setSiteSettings((prev) => ({ ...prev, avatar_url: e.target.value }))
-                      }
-                      className="w-full bg-neutral-900 border border-neutral-800 rounded-xl px-3 py-2 text-xs text-white"
-                    />
-                    <label className="inline-flex items-center gap-2 text-xs bg-pink-600 hover:bg-pink-500 text-white font-bold px-3 py-1.5 rounded-xl cursor-pointer">
-                      <span>📤 Enviar Avatar do PC/Celular</span>
-                      <input
-                        type="file"
-                        accept="image/*"
-                        onChange={handleAvatarUpload}
-                        disabled={uploading}
-                        className="hidden"
-                      />
-                    </label>
-                  </div>
-                </div>
-              </div>
-
-              <div className="bg-neutral-950 border border-neutral-800 rounded-2xl p-4 space-y-3">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <label className="flex items-center gap-2 text-xs font-black text-white cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={siteSettings.show_stories}
-                      onChange={(e) =>
-                        setSiteSettings((prev) => ({ ...prev, show_stories: e.target.checked }))
-                      }
-                      className="accent-pink-500"
-                    />
-                    Exibir barra de Stories / Destaques no topo do Feed
-                  </label>
-
-                  <button
-                    type="button"
-                    onClick={handleAddStory}
-                    className="text-xs bg-neutral-800 hover:bg-neutral-700 text-white font-bold px-3 py-1.5 rounded-xl"
-                  >
-                    + Adicionar Destaque
-                  </button>
-                </div>
-
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                  {(siteSettings.stories_json || DEFAULT_STORIES).map((story, idx) => (
-                    <div
-                      key={story.id || idx}
-                      className="bg-neutral-900 border border-neutral-800 rounded-2xl p-3 flex items-center gap-3"
-                    >
-                      <img
-                        src={story.image}
-                        alt={story.label}
-                        className="w-12 h-12 rounded-full object-cover shrink-0 border border-pink-500/40"
-                      />
-                      <div className="flex-1 min-w-0 space-y-1.5">
-                        <input
-                          type="text"
-                          value={story.label}
-                          onChange={(e) =>
-                            setSiteSettings((prev) => {
-                              const next = [...prev.stories_json];
-                              next[idx] = { ...next[idx], label: e.target.value };
-                              return { ...prev, stories_json: next };
-                            })
-                          }
-                          className="w-full bg-neutral-950 border border-neutral-800 rounded-lg px-2.5 py-1 text-xs font-bold text-white"
-                        />
-                        <div className="flex items-center justify-between gap-2">
-                          <label className="text-[11px] text-pink-400 hover:text-pink-300 font-bold cursor-pointer">
-                            Trocar foto
-                            <input
-                              type="file"
-                              accept="image/*"
-                              onChange={(e) => handleStoryImageUpload(idx, e)}
-                              className="hidden"
-                            />
-                          </label>
-                          <button
-                            type="button"
-                            onClick={() => handleRemoveStory(idx)}
-                            className="text-[11px] text-red-400 hover:text-red-300 font-bold"
-                          >
-                            Remover
-                          </button>
-                        </div>
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              </div>
-
-              <div className="bg-neutral-950 border border-neutral-800 rounded-2xl p-4 flex flex-wrap items-center justify-between gap-3">
-                <div>
-                  <label className="flex items-center gap-2 text-xs font-black text-yellow-400 cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={siteSettings.show_demo_posts}
-                      onChange={(e) =>
-                        setSiteSettings((prev) => ({ ...prev, show_demo_posts: e.target.checked }))
-                      }
-                      className="accent-yellow-500"
-                    />
-                    Exibir fotos de demonstração (demo) quando o banco estiver vazio
-                  </label>
-                  <p className="text-[11px] text-neutral-400 mt-1">
-                    Deixe desmarcado para que apenas suas publicações reais apareçam no feed.
+                  <h2 className="text-sm font-black text-white">
+                    🌐 Globo Ao Vivo & Tempo na Página
+                  </h2>
+                  <p className="text-xs text-neutral-400">
+                    Origem aproximada, página atual e tempo de permanência de quem está navegando
                   </p>
                 </div>
-
-                <button
-                  type="button"
-                  onClick={() => setActiveTab('feed_manager')}
-                  className="text-xs bg-neutral-800 hover:bg-neutral-700 text-white font-bold px-3.5 py-2 rounded-xl"
-                >
-                  Gerenciar / Apagar Posts Reais →
-                </button>
-              </div>
-
-              <div className="flex justify-end">
-                <button
-                  type="submit"
-                  disabled={savingSiteSettings || uploading}
-                  className="px-5 py-2.5 bg-gradient-to-r from-pink-600 to-purple-600 rounded-xl text-xs font-black hover:opacity-90 transition disabled:opacity-50"
-                >
-                  {savingSiteSettings ? 'Salvando...' : 'Salvar Layout & Visual'}
-                </button>
-              </div>
-            </form>
-          </div>
-        )}
-
-        {activeTab === 'tokens' && (
-          <div className="space-y-6">
-            <div className="flex items-center justify-between bg-neutral-900 border border-neutral-800 rounded-2xl p-3.5">
-              <span className="text-xs font-bold text-neutral-300">
-                Controle de valor da Área VIP, identidade do feed, tokens e popup de compra
-              </span>
-              <button
-                type="button"
-                onClick={fetchTokenAndSiteConfig}
-                className="text-xs text-neutral-300 hover:text-white bg-neutral-950 border border-neutral-800 px-3 py-1.5 rounded-xl font-bold"
-              >
-                ↻ Recarregar
-              </button>
-            </div>
-
-            {loadingTokens ? (
-              <div className="bg-neutral-900 border border-neutral-800 rounded-3xl p-6 text-xs text-neutral-400">
-                Carregando configurações VIP, tokens e pacotes...
-              </div>
-            ) : (
-              <>
-                <form
-                  onSubmit={handleSaveSiteAndVipSettings}
-                  className="bg-neutral-900 border border-neutral-800 rounded-3xl p-6 space-y-4"
-                >
-                  <h2 className="text-base font-black text-pink-400">
-                    👑 Área VIP & Identidade do Site
-                  </h2>
-
-                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-                    <div>
-                      <label className="block text-xs font-bold text-pink-400 mb-1">
-                        Valor da Área VIP (R$)
-                      </label>
-                      <input
-                        type="number"
-                        step="0.01"
-                        min="0"
-                        value={siteSettings.vip_price_brl}
-                        onChange={(e) =>
-                          setSiteSettings((prev) => ({
-                            ...prev,
-                            vip_price_brl: Number(e.target.value)
-                          }))
-                        }
-                        className="w-full bg-neutral-950 border border-neutral-800 rounded-xl px-3 py-2 text-xs text-white"
-                      />
-                    </div>
-
-                    <div>
-                      <label className="block text-xs font-bold text-purple-400 mb-1">
-                        Duração do VIP (dias)
-                      </label>
-                      <input
-                        type="number"
-                        min="1"
-                        value={siteSettings.vip_duration_days}
-                        onChange={(e) =>
-                          setSiteSettings((prev) => ({
-                            ...prev,
-                            vip_duration_days: Number(e.target.value)
-                          }))
-                        }
-                        className="w-full bg-neutral-950 border border-neutral-800 rounded-xl px-3 py-2 text-xs text-white"
-                      />
-                    </div>
-
-                    <div>
-                      <label className="block text-xs font-bold text-green-400 mb-1">
-                        Texto / Selo da Área VIP
-                      </label>
-                      <input
-                        type="text"
-                        value={siteSettings.vip_badge_text}
-                        onChange={(e) =>
-                          setSiteSettings((prev) => ({
-                            ...prev,
-                            vip_badge_text: e.target.value
-                          }))
-                        }
-                        className="w-full bg-neutral-950 border border-neutral-800 rounded-xl px-3 py-2 text-xs text-white"
-                      />
-                    </div>
-                  </div>
-
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                    <div>
-                      <label className="block text-xs font-bold text-neutral-300 mb-1">
-                        Nome do Site / Topo
-                      </label>
-                      <input
-                        type="text"
-                        value={siteSettings.brand_name}
-                        onChange={(e) =>
-                          setSiteSettings((prev) => ({
-                            ...prev,
-                            brand_name: e.target.value
-                          }))
-                        }
-                        className="w-full bg-neutral-950 border border-neutral-800 rounded-xl px-3 py-2 text-xs text-white"
-                      />
-                    </div>
-
-                    <div>
-                      <label className="block text-xs font-bold text-neutral-300 mb-1">
-                        Nome no Feed / Criador
-                      </label>
-                      <input
-                        type="text"
-                        value={siteSettings.creator_handle}
-                        onChange={(e) =>
-                          setSiteSettings((prev) => ({
-                            ...prev,
-                            creator_handle: e.target.value
-                          }))
-                        }
-                        className="w-full bg-neutral-950 border border-neutral-800 rounded-xl px-3 py-2 text-xs text-white"
-                      />
-                    </div>
-                  </div>
-
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                    <div>
-                      <label className="block text-xs font-bold text-neutral-300 mb-1">
-                        Bio / Descrição do Perfil no Feed
-                      </label>
-                      <input
-                        type="text"
-                        value={siteSettings.bio_text}
-                        onChange={(e) =>
-                          setSiteSettings((prev) => ({
-                            ...prev,
-                            bio_text: e.target.value
-                          }))
-                        }
-                        className="w-full bg-neutral-950 border border-neutral-800 rounded-xl px-3 py-2 text-xs text-white"
-                      />
-                    </div>
-
-                    <div>
-                      <label className="block text-xs font-bold text-neutral-300 mb-1">
-                        Chamada / Benefícios da Área VIP
-                      </label>
-                      <input
-                        type="text"
-                        value={siteSettings.vip_description}
-                        onChange={(e) =>
-                          setSiteSettings((prev) => ({
-                            ...prev,
-                            vip_description: e.target.value
-                          }))
-                        }
-                        className="w-full bg-neutral-950 border border-neutral-800 rounded-xl px-3 py-2 text-xs text-white"
-                      />
-                    </div>
-                  </div>
-
-                  <div className="flex justify-end">
-                    <button
-                      type="submit"
-                      disabled={savingSiteSettings}
-                      className="px-5 py-2.5 bg-gradient-to-r from-pink-600 to-purple-600 rounded-xl text-xs font-black hover:opacity-90 transition disabled:opacity-50"
-                    >
-                      {savingSiteSettings ? 'Salvando...' : 'Salvar Área VIP & Site'}
-                    </button>
-                  </div>
-                </form>
-
-                <form
-                  onSubmit={handleSaveTokenSettings}
-                  className="bg-neutral-900 border border-neutral-800 rounded-3xl p-6 space-y-4"
-                >
-                  <h2 className="text-base font-black text-yellow-400">
-                    ⚙️ Regras de Tokens & Popup de Compra
-                  </h2>
-
-                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-                    <div>
-                      <label className="block text-xs font-bold text-green-400 mb-1">
-                        Valor Base por Token (R$)
-                      </label>
-                      <input
-                        type="number"
-                        step="0.01"
-                        min="0.01"
-                        value={tokenSettings.unit_price_brl}
-                        onChange={(e) =>
-                          setTokenSettings((prev) => ({
-                            ...prev,
-                            unit_price_brl: Number(e.target.value)
-                          }))
-                        }
-                        className="w-full bg-neutral-950 border border-neutral-800 rounded-xl px-3 py-2 text-xs text-white"
-                      />
-                    </div>
-
-                    <div>
-                      <label className="block text-xs font-bold text-yellow-400 mb-1">
-                        Compra Mínima (Tokens)
-                      </label>
-                      <input
-                        type="number"
-                        min="1"
-                        value={tokenSettings.min_tokens_purchase}
-                        onChange={(e) =>
-                          setTokenSettings((prev) => ({
-                            ...prev,
-                            min_tokens_purchase: Number(e.target.value)
-                          }))
-                        }
-                        className="w-full bg-neutral-950 border border-neutral-800 rounded-xl px-3 py-2 text-xs text-white"
-                      />
-                    </div>
-
-                    <div>
-                      <label className="block text-xs font-bold text-pink-400 mb-1">
-                        Tokens Iniciais (Cadastro)
-                      </label>
-                      <input
-                        type="number"
-                        min="0"
-                        value={tokenSettings.welcome_tokens}
-                        onChange={(e) =>
-                          setTokenSettings((prev) => ({
-                            ...prev,
-                            welcome_tokens: Number(e.target.value)
-                          }))
-                        }
-                        className="w-full bg-neutral-950 border border-neutral-800 rounded-xl px-3 py-2 text-xs text-white"
-                      />
-                    </div>
-
-                    <div>
-                      <label className="block text-xs font-bold text-cyan-400 mb-1">
-                        Bônus em Recarga (%)
-                      </label>
-                      <input
-                        type="number"
-                        min="0"
-                        max="200"
-                        value={tokenSettings.bonus_percent}
-                        onChange={(e) =>
-                          setTokenSettings((prev) => ({
-                            ...prev,
-                            bonus_percent: Number(e.target.value)
-                          }))
-                        }
-                        className="w-full bg-neutral-950 border border-neutral-800 rounded-xl px-3 py-2 text-xs text-white"
-                      />
-                    </div>
-                  </div>
-
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                    <div>
-                      <label className="block text-xs font-bold text-neutral-300 mb-1">
-                        Título do Popup de Compra
-                      </label>
-                      <input
-                        type="text"
-                        value={tokenSettings.popup_title}
-                        onChange={(e) =>
-                          setTokenSettings((prev) => ({
-                            ...prev,
-                            popup_title: e.target.value
-                          }))
-                        }
-                        className="w-full bg-neutral-950 border border-neutral-800 rounded-xl px-3 py-2 text-xs text-white"
-                      />
-                    </div>
-
-                    <div>
-                      <label className="block text-xs font-bold text-neutral-300 mb-1">
-                        Subtítulo / Mensagem do Popup
-                      </label>
-                      <input
-                        type="text"
-                        value={tokenSettings.popup_subtitle}
-                        onChange={(e) =>
-                          setTokenSettings((prev) => ({
-                            ...prev,
-                            popup_subtitle: e.target.value
-                          }))
-                        }
-                        className="w-full bg-neutral-950 border border-neutral-800 rounded-xl px-3 py-2 text-xs text-white"
-                      />
-                    </div>
-                  </div>
-
-                  <label className="flex items-center gap-2 text-xs font-bold text-neutral-200 cursor-pointer pt-1">
-                    <input
-                      type="checkbox"
-                      checked={tokenSettings.allow_custom_amount}
-                      onChange={(e) =>
-                        setTokenSettings((prev) => ({
-                          ...prev,
-                          allow_custom_amount: e.target.checked
-                        }))
-                      }
-                      className="accent-yellow-500"
-                    />
-                    Permitir que o usuário digite uma quantidade avulsa (respeitando a compra mínima)
-                  </label>
-
-                  <div className="flex justify-end">
-                    <button
-                      type="submit"
-                      disabled={savingTokenSettings}
-                      className="px-5 py-2.5 bg-gradient-to-r from-yellow-500 to-amber-600 text-black rounded-xl text-xs font-black hover:opacity-90 transition disabled:opacity-50"
-                    >
-                      {savingTokenSettings ? 'Salvando...' : 'Salvar Regras de Tokens'}
-                    </button>
-                  </div>
-                </form>
-
-                <div className="bg-neutral-900 border border-neutral-800 rounded-3xl p-6 space-y-5">
-                  <h2 className="text-base font-black text-pink-400">
-                    📦 Pacotes de Tokens no Popup
-                  </h2>
-
-                  <form
-                    onSubmit={editingPackage ? handleSaveEditedPackage : handleCreatePackage}
-                    className="bg-neutral-950 border border-neutral-800 rounded-2xl p-4 space-y-4"
-                  >
-                    <div className="flex items-center justify-between">
-                      <span className="text-xs font-black text-white">
-                        {editingPackage
-                          ? `Editando pacote: ${editingPackage.label}`
-                          : '+ Novo Pacote de Tokens'}
-                      </span>
-                      {editingPackage && (
-                        <button
-                          type="button"
-                          onClick={() => setEditingPackage(null)}
-                          className="text-xs text-neutral-400 hover:text-white font-bold"
-                        >
-                          Cancelar edição ✕
-                        </button>
-                      )}
-                    </div>
-
-                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
-                      <div>
-                        <label className="block text-[11px] font-bold text-neutral-400 mb-1">
-                          Nome do Pacote
-                        </label>
-                        <input
-                          type="text"
-                          placeholder="Ex: Turbo"
-                          value={editingPackage ? editingPackage.label : pkgLabel}
-                          onChange={(e) =>
-                            editingPackage
-                              ? setEditingPackage({ ...editingPackage, label: e.target.value })
-                              : setPkgLabel(e.target.value)
-                          }
-                          className="w-full bg-neutral-900 border border-neutral-800 rounded-xl px-3 py-2 text-xs text-white"
-                        />
-                      </div>
-
-                      <div>
-                        <label className="block text-[11px] font-bold text-yellow-400 mb-1">
-                          Quantidade de Tokens
-                        </label>
-                        <input
-                          type="number"
-                          min="1"
-                          value={editingPackage ? editingPackage.tokens_amount : pkgTokens}
-                          onChange={(e) =>
-                            editingPackage
-                              ? setEditingPackage({
-                                  ...editingPackage,
-                                  tokens_amount: Number(e.target.value)
-                                })
-                              : setPkgTokens(e.target.value)
-                          }
-                          className="w-full bg-neutral-900 border border-neutral-800 rounded-xl px-3 py-2 text-xs text-white"
-                        />
-                      </div>
-
-                      <div>
-                        <label className="block text-[11px] font-bold text-green-400 mb-1">
-                          Preço do Pacote (R$)
-                        </label>
-                        <input
-                          type="number"
-                          step="0.01"
-                          min="0"
-                          value={editingPackage ? editingPackage.price_brl : pkgPrice}
-                          onChange={(e) =>
-                            editingPackage
-                              ? setEditingPackage({
-                                  ...editingPackage,
-                                  price_brl: Number(e.target.value)
-                                })
-                              : setPkgPrice(e.target.value)
-                          }
-                          className="w-full bg-neutral-900 border border-neutral-800 rounded-xl px-3 py-2 text-xs text-white"
-                        />
-                      </div>
-
-                      <div>
-                        <label className="block text-[11px] font-bold text-purple-400 mb-1">
-                          Selo / Etiqueta (opcional)
-                        </label>
-                        <input
-                          type="text"
-                          placeholder="Ex: Mais vendido"
-                          value={editingPackage ? editingPackage.badge || '' : pkgBadge}
-                          onChange={(e) =>
-                            editingPackage
-                              ? setEditingPackage({ ...editingPackage, badge: e.target.value })
-                              : setPkgBadge(e.target.value)
-                          }
-                          className="w-full bg-neutral-900 border border-neutral-800 rounded-xl px-3 py-2 text-xs text-white"
-                        />
-                      </div>
-                    </div>
-
-                    <div className="flex flex-wrap items-center justify-between gap-3">
-                      <div className="flex flex-wrap gap-4 text-xs font-bold">
-                        <label className="flex items-center gap-1.5 text-pink-400 cursor-pointer">
-                          <input
-                            type="checkbox"
-                            checked={editingPackage ? editingPackage.is_popular : pkgPopular}
-                            onChange={(e) =>
-                              editingPackage
-                                ? setEditingPackage({
-                                    ...editingPackage,
-                                    is_popular: e.target.checked
-                                  })
-                                : setPkgPopular(e.target.checked)
-                            }
-                            className="accent-pink-500"
-                          />
-                          Destaque / Popular
-                        </label>
-
-                        <label className="flex items-center gap-1.5 text-green-400 cursor-pointer">
-                          <input
-                            type="checkbox"
-                            checked={editingPackage ? editingPackage.active : pkgActive}
-                            onChange={(e) =>
-                              editingPackage
-                                ? setEditingPackage({ ...editingPackage, active: e.target.checked })
-                                : setPkgActive(e.target.checked)
-                            }
-                            className="accent-green-500"
-                          />
-                          Ativo no Popup
-                        </label>
-                      </div>
-
-                      <button
-                        type="submit"
-                        disabled={savingPackage}
-                        className="px-4 py-2 bg-gradient-to-r from-pink-600 to-purple-600 rounded-xl text-xs font-black hover:opacity-90 transition disabled:opacity-50"
-                      >
-                        {savingPackage
-                          ? 'Salvando...'
-                          : editingPackage
-                            ? 'Salvar Pacote'
-                            : '+ Adicionar Pacote'}
-                      </button>
-                    </div>
-                  </form>
-
-                  <div className="space-y-2.5">
-                    {tokenPackages.length === 0 ? (
-                      <p className="text-xs text-neutral-400">
-                        Nenhum pacote cadastrado ainda. Adicione o primeiro acima.
-                      </p>
-                    ) : (
-                      tokenPackages.map((pkg) => {
-                        const bonus = Math.floor(
-                          (Number(pkg.tokens_amount) * (Number(tokenSettings.bonus_percent) || 0)) /
-                            100
-                        );
-                        return (
-                          <div
-                            key={pkg.id}
-                            className="flex flex-wrap items-center justify-between gap-3 bg-neutral-950 border border-neutral-800 rounded-2xl p-3.5"
-                          >
-                            <div>
-                              <div className="flex flex-wrap items-center gap-2">
-                                <span className="text-xs font-black text-white">{pkg.label}</span>
-                                <span className="text-xs font-bold text-yellow-400">
-                                  {pkg.tokens_amount} tokens
-                                  {bonus > 0 ? ` (+${bonus} bônus)` : ''}
-                                </span>
-                                <span className="text-xs font-bold text-green-400">
-                                  R$ {Number(pkg.price_brl || 0).toFixed(2).replace('.', ',')}
-                                </span>
-                                {pkg.badge && (
-                                  <span className="text-[10px] font-bold bg-pink-500/15 text-pink-300 px-2 py-0.5 rounded-full">
-                                    {pkg.badge}
-                                  </span>
-                                )}
-                                {pkg.is_popular && (
-                                  <span className="text-[10px] font-bold bg-purple-500/20 text-purple-300 px-2 py-0.5 rounded-full">
-                                    DESTAQUE
-                                  </span>
-                                )}
-                                <span
-                                  className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${
-                                    pkg.active
-                                      ? 'bg-green-500/15 text-green-300'
-                                      : 'bg-neutral-800 text-neutral-400'
-                                  }`}
-                                >
-                                  {pkg.active ? 'ATIVO' : 'PAUSADO'}
-                                </span>
-                              </div>
-                            </div>
-
-                            <div className="flex items-center gap-2">
-                              <button
-                                type="button"
-                                onClick={() => handleTogglePackageActive(pkg)}
-                                className="px-2.5 py-1.5 rounded-xl text-xs font-bold bg-neutral-900 border border-neutral-800 text-neutral-300 hover:text-white"
-                              >
-                                {pkg.active ? 'Pausar' : 'Ativar'}
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => setEditingPackage(pkg)}
-                                className="px-2.5 py-1.5 rounded-xl text-xs font-bold bg-neutral-800 hover:bg-neutral-700 text-white"
-                              >
-                                Editar
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => handleDeletePackage(pkg.id)}
-                                className="px-2.5 py-1.5 rounded-xl text-xs font-bold bg-red-500/15 hover:bg-red-500/25 text-red-400"
-                              >
-                                Excluir
-                              </button>
-                            </div>
-                          </div>
-                        );
-                      })
-                    )}
-                  </div>
-                </div>
-
-                <div className="bg-neutral-900 border border-neutral-800 rounded-3xl p-6 space-y-4">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div>
-                      <h2 className="text-base font-black text-white">
-                        👁️ Prévia do Popup de Compra & Área VIP
-                      </h2>
-                      <p className="text-xs text-neutral-400">
-                        Área VIP configurada em R${' '}
-                        {Number(siteSettings.vip_price_brl || 0).toFixed(2).replace('.', ',')} por{' '}
-                        {siteSettings.vip_duration_days} dias
-                      </p>
-                    </div>
-                    <span className="text-[11px] font-bold text-yellow-400 bg-yellow-500/10 border border-yellow-500/25 px-3 py-1 rounded-full">
-                      Mínimo: {tokenSettings.min_tokens_purchase} tokens
-                    </span>
-                  </div>
-
-                  <div className="bg-neutral-950 border border-neutral-800 rounded-3xl p-5 max-w-xl space-y-4">
-                    <div>
-                      <h3 className="text-base font-black text-white">
-                        {tokenSettings.popup_title}
-                      </h3>
-                      <p className="text-xs text-neutral-400 mt-1">
-                        {tokenSettings.popup_subtitle}
-                      </p>
-                    </div>
-
-                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
-                      {tokenPackages
-                        .filter((p) => p.active)
-                        .map((pkg) => {
-                          const pkgBonus = Math.floor(
-                            (Number(pkg.tokens_amount) * (Number(tokenSettings.bonus_percent) || 0)) /
-                              100
-                          );
-                          return (
-                            <button
-                              key={pkg.id}
-                              type="button"
-                              onClick={() => setPreviewTokensQty(pkg.tokens_amount)}
-                              className={`text-left rounded-2xl p-3 border transition ${
-                                pkg.is_popular
-                                  ? 'bg-pink-600/15 border-pink-500/60'
-                                  : 'bg-neutral-900 border-neutral-800 hover:border-neutral-700'
-                              }`}
-                            >
-                              <div className="flex items-center justify-between gap-1">
-                                <span className="text-[11px] font-black text-white">
-                                  {pkg.label}
-                                </span>
-                                {pkg.badge && (
-                                  <span className="text-[9px] font-bold bg-pink-600 text-white px-1.5 py-0.5 rounded-full">
-                                    {pkg.badge}
-                                  </span>
-                                )}
-                              </div>
-                              <p className="text-sm font-black text-yellow-400 mt-1">
-                                {pkg.tokens_amount} tokens
-                              </p>
-                              {pkgBonus > 0 && (
-                                <p className="text-[10px] font-bold text-cyan-400">
-                                  +{pkgBonus} tokens bônus
-                                </p>
-                              )}
-                              <p className="text-xs font-bold text-green-400 mt-1">
-                                R$ {Number(pkg.price_brl || 0).toFixed(2).replace('.', ',')}
-                              </p>
-                            </button>
-                          );
-                        })}
-                    </div>
-
-                    {tokenSettings.allow_custom_amount && (
-                      <div className="flex flex-wrap items-center justify-between gap-3 bg-neutral-900 border border-neutral-800 rounded-2xl p-3">
-                        <div className="flex items-center gap-2">
-                          <label className="text-xs font-bold text-neutral-300">
-                            Quantidade:
-                          </label>
-                          <input
-                            type="number"
-                            min={tokenSettings.min_tokens_purchase}
-                            value={effectivePreviewTokens}
-                            onChange={(e) => setPreviewTokensQty(Number(e.target.value))}
-                            className="w-24 bg-neutral-950 border border-neutral-800 rounded-xl px-2.5 py-1.5 text-xs font-bold text-white"
-                          />
-                        </div>
-                        <div className="text-right">
-                          <p className="text-xs font-black text-green-400">
-                            Total: R$ {previewTotalBrl.toFixed(2).replace('.', ',')}
-                          </p>
-                          <p className="text-[11px] font-bold text-yellow-400">
-                            Recebe: {effectivePreviewTokens + previewBonusTokens} tokens
-                            {previewBonusTokens > 0 ? ` (${previewBonusTokens} bônus)` : ''}
-                          </p>
-                        </div>
-                      </div>
-                    )}
-                  </div>
-                </div>
-              </>
-            )}
-          </div>
-        )}
-      </main>
-    </div>
-  );
-}
+                <span className="text-xs font-bold text-green-400 bg-green-500/10 border border-green-500/30 px-3 py-1
