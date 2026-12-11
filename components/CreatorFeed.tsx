@@ -18,14 +18,32 @@ interface Post {
   is_published?: boolean;
 }
 
+interface StoryItem {
+  id: string;
+  label: string;
+  image: string;
+}
+
+interface CommentItem {
+  id: string;
+  post_id: string;
+  author_name: string;
+  content: string;
+  created_at?: string;
+}
+
 interface SiteSettings {
   brand_name: string;
   creator_handle: string;
   bio_text: string;
+  avatar_url: string;
   vip_price_brl: number;
   vip_duration_days: number;
   vip_badge_text: string;
   vip_description: string;
+  show_demo_posts: boolean;
+  show_stories: boolean;
+  stories_json: StoryItem[];
 }
 
 interface TokenSettings {
@@ -53,15 +71,28 @@ interface CreatorFeedProps {
   user: any;
 }
 
+const DEFAULT_STORIES: StoryItem[] = [
+  { id: 's1', label: 'Destaques', image: 'https://picsum.photos/120/120?random=50' },
+  { id: 's2', label: 'Ensaios', image: 'https://picsum.photos/120/120?random=51' },
+  { id: 's3', label: 'Bastidores', image: 'https://picsum.photos/120/120?random=52' },
+  { id: 's4', label: 'Ao Vivo', image: 'https://picsum.photos/120/120?random=53' },
+  { id: 's5', label: 'Pedidos', image: 'https://picsum.photos/120/120?random=54' }
+];
+
 const DEFAULT_SITE_SETTINGS: SiteSettings = {
   brand_name: 'DIDIFOTOS VIP',
   creator_handle: 'Didifotos Official',
   bio_text: 'Conteúdos exclusivos, álbuns completos, fotos secretas e transmissões.',
+  avatar_url:
+    'https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&w=200&q=80',
   vip_price_brl: 49.9,
   vip_duration_days: 30,
   vip_badge_text: 'Acesso VIP Liberado',
   vip_description:
-    'Assine o plano completo via Pix ou Cartão para liberar conteúdos VIP exclusivos.'
+    'Assine o plano completo via Pix ou Cartão para liberar conteúdos VIP exclusivos.',
+  show_demo_posts: false,
+  show_stories: true,
+  stories_json: DEFAULT_STORIES
 };
 
 const DEFAULT_TOKEN_SETTINGS: TokenSettings = {
@@ -108,6 +139,55 @@ const FALLBACK_PACKAGES: TokenPackage[] = [
   }
 ];
 
+const DEMO_POSTS: Post[] = [
+  {
+    id: 'demo-1',
+    title: 'Ensaio Exclusivo Urbano',
+    media_url:
+      'https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&w=800&q=80',
+    is_vip: false,
+    is_secret: false,
+    token_price: 10
+  },
+  {
+    id: 'demo-2',
+    title: 'Bastidores de Hoje',
+    media_url:
+      'https://images.unsplash.com/photo-1517841905240-472988babdf9?auto=format&fit=crop&w=800&q=80',
+    is_vip: false,
+    is_secret: false,
+    token_price: 10
+  },
+  {
+    id: 'demo-3',
+    title: 'Foto Secreta (Desbloqueie com Tokens)',
+    media_url:
+      'https://images.unsplash.com/photo-1529626455594-4ff0802cfb7e?auto=format&fit=crop&w=800&q=80',
+    is_vip: false,
+    is_secret: true,
+    token_price: 10
+  },
+  {
+    id: 'demo-4',
+    title: 'Conteúdo VIP Exclusivo',
+    media_url:
+      'https://images.unsplash.com/photo-1524504388940-b1c1722653e1?auto=format&fit=crop&w=800&q=80',
+    is_vip: true,
+    is_secret: false,
+    token_price: 10
+  }
+];
+
+function getVisitorKey() {
+  if (typeof window === 'undefined') return 'server_visitor';
+  let key = localStorage.getItem('didifotos_visitor_key');
+  if (!key) {
+    key = `v_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
+    localStorage.setItem('didifotos_visitor_key', key);
+  }
+  return key;
+}
+
 export default function CreatorFeed({ user }: CreatorFeedProps) {
   const supabase = createClient() as any;
 
@@ -124,6 +204,16 @@ export default function CreatorFeed({ user }: CreatorFeedProps) {
     DEFAULT_TOKEN_SETTINGS.min_tokens_purchase
   );
 
+  const [likeCounts, setLikeCounts] = useState<Record<string, number>>({});
+  const [likedPostIds, setLikedPostIds] = useState<string[]>([]);
+  const [commentsByPost, setCommentsByPost] = useState<Record<string, CommentItem[]>>({});
+  const [activeCommentPost, setActiveCommentPost] = useState<Post | null>(null);
+  const [commentAuthor, setCommentAuthor] = useState<string>(
+    user?.email?.split('@')[0] || 'Membro'
+  );
+  const [commentText, setCommentText] = useState<string>('');
+  const [submittingComment, setSubmittingComment] = useState<boolean>(false);
+
   const [isTokensModalOpen, setIsTokensModalOpen] = useState(false);
   const [pixModalData, setPixModalData] = useState<{
     title: string;
@@ -135,14 +225,25 @@ export default function CreatorFeed({ user }: CreatorFeedProps) {
   const [generatingPix, setGeneratingPix] = useState(false);
 
   useEffect(() => {
-    fetchSiteAndTokenConfig();
-    fetchPosts();
-    if (user) {
-      fetchUserProfile();
+    if (user?.email) {
+      setCommentAuthor(user.email.split('@')[0]);
     }
   }, [user]);
 
-  const fetchSiteAndTokenConfig = async () => {
+  useEffect(() => {
+    const init = async () => {
+      const showDemos = await fetchSiteAndTokenConfig();
+      await fetchPosts(showDemos);
+      await fetchLikesAndComments();
+      if (user) {
+        fetchUserProfile();
+      }
+    };
+    init();
+  }, [user]);
+
+  const fetchSiteAndTokenConfig = async (): Promise<boolean> => {
+    let allowDemos = DEFAULT_SITE_SETTINGS.show_demo_posts;
     try {
       const { data: siteData } = await supabase
         .from('site_settings')
@@ -151,21 +252,31 @@ export default function CreatorFeed({ user }: CreatorFeedProps) {
         .maybeSingle();
 
       if (siteData) {
+        allowDemos = Boolean(siteData.show_demo_posts ?? false);
+        const parsedStories =
+          Array.isArray(siteData.stories_json) && siteData.stories_json.length > 0
+            ? siteData.stories_json
+            : DEFAULT_STORIES;
+
         setSiteSettings({
           brand_name: siteData.brand_name || DEFAULT_SITE_SETTINGS.brand_name,
           creator_handle: siteData.creator_handle || DEFAULT_SITE_SETTINGS.creator_handle,
           bio_text: siteData.bio_text || DEFAULT_SITE_SETTINGS.bio_text,
+          avatar_url: siteData.avatar_url || DEFAULT_SITE_SETTINGS.avatar_url,
           vip_price_brl: Number(siteData.vip_price_brl ?? DEFAULT_SITE_SETTINGS.vip_price_brl),
           vip_duration_days: Math.max(
             1,
             Number(siteData.vip_duration_days ?? DEFAULT_SITE_SETTINGS.vip_duration_days)
           ),
           vip_badge_text: siteData.vip_badge_text || DEFAULT_SITE_SETTINGS.vip_badge_text,
-          vip_description: siteData.vip_description || DEFAULT_SITE_SETTINGS.vip_description
+          vip_description: siteData.vip_description || DEFAULT_SITE_SETTINGS.vip_description,
+          show_demo_posts: allowDemos,
+          show_stories: Boolean(siteData.show_stories ?? true),
+          stories_json: parsedStories
         });
       }
     } catch {
-      // Usa padrão se site_settings ainda não existir
+      // Usa padrão
     }
 
     try {
@@ -193,7 +304,7 @@ export default function CreatorFeed({ user }: CreatorFeedProps) {
         }
       }
     } catch {
-      // Usa padrão se token_settings ainda não existir
+      // Usa padrão
     }
 
     try {
@@ -208,8 +319,10 @@ export default function CreatorFeed({ user }: CreatorFeedProps) {
         setTokenPackages(pkgData);
       }
     } catch {
-      // Mantém FALLBACK_PACKAGES se token_packages ainda não existir
+      // Mantém fallback
     }
+
+    return allowDemos;
   };
 
   const fetchUserProfile = async () => {
@@ -227,11 +340,11 @@ export default function CreatorFeed({ user }: CreatorFeedProps) {
         }
       }
     } catch {
-      // Mantém valores padrão caso a tabela profiles ainda não exista
+      // Mantém padrão
     }
   };
 
-  const fetchPosts = async () => {
+  const fetchPosts = async (allowDemos: boolean) => {
     setLoading(true);
     try {
       const { data, error } = await supabase
@@ -239,51 +352,124 @@ export default function CreatorFeed({ user }: CreatorFeedProps) {
         .select('*')
         .order('created_at', { ascending: false });
 
-      if (error || !data || data.length === 0) {
-        setPosts([
-          {
-            id: 'demo-1',
-            title: 'Ensaio Exclusivo Urbano',
-            media_url:
-              'https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&w=800&q=80',
-            is_vip: false,
-            is_secret: false,
-            token_price: 10
-          },
-          {
-            id: 'demo-2',
-            title: 'Bastidores de Hoje',
-            media_url:
-              'https://images.unsplash.com/photo-1517841905240-472988babdf9?auto=format&fit=crop&w=800&q=80',
-            is_vip: false,
-            is_secret: false,
-            token_price: 10
-          },
-          {
-            id: 'demo-3',
-            title: 'Foto Secreta (Desbloqueie com Tokens)',
-            media_url:
-              'https://images.unsplash.com/photo-1529626455594-4ff0802cfb7e?auto=format&fit=crop&w=800&q=80',
-            is_vip: false,
-            is_secret: true,
-            token_price: 10
-          },
-          {
-            id: 'demo-4',
-            title: 'Conteúdo VIP Exclusivo',
-            media_url:
-              'https://images.unsplash.com/photo-1524504388940-b1c1722653e1?auto=format&fit=crop&w=800&q=80',
-            is_vip: true,
-            is_secret: false,
-            token_price: 10
-          }
-        ]);
-      } else {
+      if (!error && Array.isArray(data) && data.length > 0) {
         const visiblePosts = (data as Post[]).filter((p) => p.is_published !== false);
         setPosts(visiblePosts);
+      } else if (allowDemos) {
+        setPosts(DEMO_POSTS);
+      } else {
+        setPosts([]);
       }
     } finally {
       setLoading(false);
+    }
+  };
+
+  const fetchLikesAndComments = async () => {
+    const visitorKey = getVisitorKey();
+    try {
+      const { data: likesData } = await supabase.from('post_likes').select('post_id, visitor_key');
+      if (Array.isArray(likesData)) {
+        const counts: Record<string, number> = {};
+        const mine: string[] = [];
+        for (const row of likesData) {
+          counts[row.post_id] = (counts[row.post_id] || 0) + 1;
+          if (row.visitor_key === visitorKey) {
+            mine.push(row.post_id);
+          }
+        }
+        setLikeCounts(counts);
+        setLikedPostIds(mine);
+      }
+    } catch {
+      // Ignora caso tabela ainda não exista
+    }
+
+    try {
+      const { data: commentsData } = await supabase
+        .from('post_comments')
+        .select('*')
+        .order('created_at', { ascending: true });
+
+      if (Array.isArray(commentsData)) {
+        const grouped: Record<string, CommentItem[]> = {};
+        for (const c of commentsData as CommentItem[]) {
+          if (!grouped[c.post_id]) grouped[c.post_id] = [];
+          grouped[c.post_id].push(c);
+        }
+        setCommentsByPost(grouped);
+      }
+    } catch {
+      // Ignora caso tabela ainda não exista
+    }
+  };
+
+  const handleToggleLike = async (postId: string) => {
+    const visitorKey = getVisitorKey();
+    const alreadyLiked = likedPostIds.includes(postId);
+
+    setLikedPostIds((prev) =>
+      alreadyLiked ? prev.filter((id) => id !== postId) : [...prev, postId]
+    );
+    setLikeCounts((prev) => ({
+      ...prev,
+      [postId]: Math.max(0, (prev[postId] || 0) + (alreadyLiked ? -1 : 1))
+    }));
+
+    try {
+      if (alreadyLiked) {
+        await supabase
+          .from('post_likes')
+          .delete()
+          .eq('post_id', postId)
+          .eq('visitor_key', visitorKey);
+      } else {
+        await supabase.from('post_likes').insert([
+          {
+            post_id: postId,
+            visitor_key: visitorKey,
+            user_id: user?.id || null
+          }
+        ]);
+      }
+    } catch {
+      // Mantém estado otimista local
+    }
+  };
+
+  const handleAddComment = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!activeCommentPost || !commentText.trim()) return;
+
+    setSubmittingComment(true);
+    try {
+      const payload = {
+        post_id: activeCommentPost.id,
+        author_name: commentAuthor.trim() || 'Membro',
+        user_id: user?.id || null,
+        content: commentText.trim()
+      };
+
+      const { data, error } = await supabase
+        .from('post_comments')
+        .insert([payload])
+        .select()
+        .single();
+
+      const savedItem: CommentItem = data || {
+        id: `local_${Date.now()}`,
+        ...payload
+      };
+
+      if (!error || !data) {
+        setCommentsByPost((prev) => ({
+          ...prev,
+          [activeCommentPost.id]: [...(prev[activeCommentPost.id] || []), savedItem]
+        }));
+      }
+      setCommentText('');
+    } finally {
+      setSubmittingComment(false);
     }
   };
 
@@ -422,27 +608,45 @@ export default function CreatorFeed({ user }: CreatorFeedProps) {
         </div>
       </div>
 
-      <section className="max-w-xl mx-auto px-4 py-5 overflow-x-auto flex gap-4 border-b border-neutral-900">
-        {['Destaques', 'Ensaios', 'Bastidores', 'Ao Vivo', 'Pedidos'].map((item, idx) => (
-          <div key={idx} className="flex flex-col items-center flex-shrink-0 cursor-pointer group">
-            <div className="w-16 h-16 rounded-full p-[2px] bg-gradient-to-tr from-yellow-500 via-pink-500 to-purple-600">
-              <div className="w-full h-full rounded-full bg-neutral-950 p-0.5 overflow-hidden">
-                <img
-                  src={`https://picsum.photos/120/120?random=${idx + 50}`}
-                  alt={item}
-                  className="w-full h-full object-cover rounded-full group-hover:scale-110 transition duration-300"
-                />
+      {siteSettings.show_stories && (
+        <section className="max-w-xl mx-auto px-4 py-5 overflow-x-auto flex gap-4 border-b border-neutral-900">
+          {(siteSettings.stories_json || DEFAULT_STORIES).map((item, idx) => (
+            <div
+              key={item.id || idx}
+              className="flex flex-col items-center flex-shrink-0 cursor-pointer group"
+            >
+              <div className="w-16 h-16 rounded-full p-[2px] bg-gradient-to-tr from-yellow-500 via-pink-500 to-purple-600">
+                <div className="w-full h-full rounded-full bg-neutral-950 p-0.5 overflow-hidden">
+                  <img
+                    src={item.image}
+                    alt={item.label}
+                    className="w-full h-full object-cover rounded-full group-hover:scale-110 transition duration-300"
+                  />
+                </div>
               </div>
+              <span className="text-[11px] mt-1.5 text-neutral-400 font-semibold">{item.label}</span>
             </div>
-            <span className="text-[11px] mt-1.5 text-neutral-400 font-semibold">{item}</span>
-          </div>
-        ))}
-      </section>
+          ))}
+        </section>
+      )}
 
       <main className="max-w-md mx-auto px-4 mt-6 flex flex-col gap-6">
         {loading ? (
           <div className="text-center py-16 text-neutral-500 text-sm">
             Carregando acervo exclusivo...
+          </div>
+        ) : posts.length === 0 ? (
+          <div className="bg-neutral-900/80 border border-neutral-800 rounded-3xl p-8 text-center">
+            <p className="text-sm font-bold text-white mb-1">Nenhuma publicação ativa no feed</p>
+            <p className="text-xs text-neutral-400 mb-4">
+              Envie suas fotos em /admin → Criar Post / Álbum para começar.
+            </p>
+            <Link
+              href="/admin"
+              className="inline-block px-4 py-2 bg-gradient-to-r from-pink-600 to-purple-600 rounded-xl text-xs font-black"
+            >
+              Ir para o Admin
+            </Link>
           </div>
         ) : (
           posts.map((post) => {
@@ -454,6 +658,10 @@ export default function CreatorFeed({ user }: CreatorFeedProps) {
               isBlockedVip || isBlockedSecret || (post.force_blur && !isUnlocked && role !== 'vip')
             );
 
+            const isLiked = likedPostIds.includes(post.id);
+            const postLikesCount = likeCounts[post.id] || 0;
+            const postCommentsCount = (commentsByPost[post.id] || []).length;
+
             return (
               <article
                 key={post.id}
@@ -463,7 +671,7 @@ export default function CreatorFeed({ user }: CreatorFeedProps) {
                   <div className="flex items-center gap-3">
                     <div className="w-9 h-9 rounded-full bg-gradient-to-r from-pink-500 to-purple-500 p-0.5">
                       <img
-                        src="https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&w=200&q=80"
+                        src={siteSettings.avatar_url || DEFAULT_SITE_SETTINGS.avatar_url}
                         alt="Avatar"
                         className="w-full h-full rounded-full object-cover"
                       />
@@ -544,18 +752,36 @@ export default function CreatorFeed({ user }: CreatorFeedProps) {
 
                 <div className="p-3.5 border-t border-neutral-800 flex items-center justify-between text-xs">
                   <div className="flex items-center gap-4">
-                    <button className="flex items-center gap-1 text-neutral-300 hover:text-pink-500 transition font-medium">
-                      ❤️ <span>Curtir</span>
+                    <button
+                      type="button"
+                      onClick={() => handleToggleLike(post.id)}
+                      className={`flex items-center gap-1 transition font-semibold ${
+                        isLiked ? 'text-pink-500' : 'text-neutral-300 hover:text-pink-500'
+                      }`}
+                    >
+                      <span>{isLiked ? '❤️' : '🤍'}</span>
+                      <span>Curtir</span>
+                      {postLikesCount > 0 && <span>({postLikesCount})</span>}
                     </button>
-                    <button className="flex items-center gap-1 text-neutral-300 hover:text-purple-400 transition font-medium">
-                      💬 <span>Comentar</span>
+
+                    <button
+                      type="button"
+                      onClick={() => setActiveCommentPost(post)}
+                      className="flex items-center gap-1 text-neutral-300 hover:text-purple-400 transition font-semibold"
+                    >
+                      <span>💬</span>
+                      <span>Comentar</span>
+                      {postCommentsCount > 0 && <span>({postCommentsCount})</span>}
                     </button>
                   </div>
+
                   <button
+                    type="button"
                     onClick={() => setIsTokensModalOpen(true)}
                     className="flex items-center gap-1 text-yellow-400 bg-yellow-500/10 px-3 py-1.5 rounded-xl border border-yellow-500/20 hover:bg-yellow-500/20 transition font-bold"
                   >
-                    🎁 <span>Enviar Mimo</span>
+                    <span>🎁</span>
+                    <span>Enviar Mimo</span>
                   </button>
                 </div>
               </article>
@@ -563,6 +789,74 @@ export default function CreatorFeed({ user }: CreatorFeedProps) {
           })
         )}
       </main>
+
+      {activeCommentPost && (
+        <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="bg-neutral-900 border border-neutral-800 rounded-3xl max-w-md w-full p-5 shadow-2xl space-y-4">
+            <div className="flex items-center justify-between border-b border-neutral-800 pb-3">
+              <div>
+                <h3 className="text-sm font-black text-white">
+                  💬 Comentários — {activeCommentPost.title}
+                </h3>
+                <p className="text-[11px] text-neutral-400">
+                  {(commentsByPost[activeCommentPost.id] || []).length} comentário(s)
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setActiveCommentPost(null)}
+                className="text-neutral-400 hover:text-white text-sm font-bold"
+              >
+                ✕
+              </button>
+            </div>
+
+            <div className="max-h-60 overflow-y-auto space-y-2.5 pr-1">
+              {(commentsByPost[activeCommentPost.id] || []).length === 0 ? (
+                <p className="text-xs text-neutral-500 py-6 text-center">
+                  Seja o primeiro a comentar nesta publicação.
+                </p>
+              ) : (
+                (commentsByPost[activeCommentPost.id] || []).map((c) => (
+                  <div
+                    key={c.id}
+                    className="bg-neutral-950 border border-neutral-800 rounded-2xl p-3"
+                  >
+                    <p className="text-[11px] font-black text-pink-400">{c.author_name}</p>
+                    <p className="text-xs text-neutral-200 mt-0.5">{c.content}</p>
+                  </div>
+                ))
+              )}
+            </div>
+
+            <form onSubmit={handleAddComment} className="space-y-2.5 border-t border-neutral-800 pt-3">
+              <input
+                type="text"
+                placeholder="Seu nome ou apelido"
+                value={commentAuthor}
+                onChange={(e) => setCommentAuthor(e.target.value)}
+                className="w-full bg-neutral-950 border border-neutral-800 rounded-xl px-3 py-2 text-xs text-white"
+              />
+              <div className="flex gap-2">
+                <input
+                  type="text"
+                  placeholder="Escreva um comentário..."
+                  value={commentText}
+                  onChange={(e) => setCommentText(e.target.value)}
+                  className="flex-1 bg-neutral-950 border border-neutral-800 rounded-xl px-3 py-2 text-xs text-white"
+                />
+                <button
+                  type="submit"
+                  disabled={submittingComment || !commentText.trim()}
+                  className="px-4 py-2 bg-gradient-to-r from-pink-600 to-purple-600 rounded-xl text-xs font-black disabled:opacity-50"
+                >
+                  {submittingComment ? '...' : 'Enviar'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
 
       {isTokensModalOpen && (
         <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4">
