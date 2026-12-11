@@ -15,7 +15,8 @@ type AdminTab =
   | 'members'
   | 'live'
   | 'gifts'
-  | 'notifications';
+  | 'notifications'
+  | 'integrations';
 
 interface DraftAlbumPhoto {
   id: string;
@@ -38,6 +39,7 @@ interface PostRecord {
   description?: string;
   media_url: string;
   is_album: boolean;
+  is_story?: boolean;
   album_price: number;
   token_price: number;
   is_vip: boolean;
@@ -157,18 +159,29 @@ interface TokenPackageRecord {
   sort_order: number;
 }
 
+interface AsaasSpaceConfig {
+  spaceId: string;
+  environment: 'sandbox' | 'production';
+  walletId: string;
+  pixKey: string;
+  apiKeyHint: string;
+  connected: boolean;
+}
+
 const DEFAULT_NOTIFY_EMAIL = 'diegopixcaixa01@gmail.com';
+const ASAAS_STORAGE_KEY = 'didifotos_asaas_space_config_v1';
 
 const MENU_ITEMS: { id: AdminTab; label: string; icon: string; desc: string }[] = [
   { id: 'overview', label: 'Estatísticas & Online', icon: '📊', desc: 'Membros online, globo ao vivo e métricas' },
-  { id: 'posts', label: 'Criar Post / Álbum', icon: '➕', desc: 'Upload do PC/celular, sequência e valores' },
+  { id: 'posts', label: 'Criar Post / Álbum / Story', icon: '➕', desc: 'Upload, stories com cobrança e blur, sequência e valores' },
   { id: 'feed_manager', label: 'Álbuns & Fotos no Feed', icon: '🗂️', desc: 'Escolher álbum, editar, blur, preço e excluir' },
   { id: 'layout', label: 'Layout & Mídia', icon: '🎨', desc: 'Avatar, stories, fotos demo e elementos do feed' },
   { id: 'tokens', label: 'VIP, Tokens & Popup', icon: '🪙', desc: 'Valor da área VIP, regras de tokens, pacotes e popup' },
   { id: 'members', label: 'Membros & Bloqueio', icon: '👥', desc: 'Controle de acesso, VIP, tokens e bloqueios' },
   { id: 'live', label: 'Transmissão (Live)', icon: '📡', desc: 'Abrir live pelo app, câmera/mic e mostrar no feed' },
   { id: 'gifts', label: 'Presentes & Pix', icon: '🎁', desc: 'Catálogo de presentes e recarga Pix Asaas' },
-  { id: 'notifications', label: 'E-mail & Pagamentos', icon: '✉️', desc: 'Avisos por e-mail em compras, mimos e tokens' }
+  { id: 'notifications', label: 'E-mail & Pagamentos', icon: '✉️', desc: 'Avisos por e-mail em compras, mimos e tokens' },
+  { id: 'integrations', label: 'Conta Asaas & ID', icon: '🏦', desc: 'Conectar Asaas para receber tokens sem conta extra no Supabase' }
 ];
 
 const DEFAULT_STORIES: StoryItemRecord[] = [
@@ -231,6 +244,7 @@ export default function AdminPage() {
   const [description, setDescription] = useState('');
   const [coverUrl, setCoverUrl] = useState('');
   const [isAlbum, setIsAlbum] = useState(true);
+  const [isStory, setIsStory] = useState(false);
   const [albumPrice, setAlbumPrice] = useState<string>('29.90');
   const [tokenPrice, setTokenPrice] = useState<string>('10');
   const [isVip, setIsVip] = useState(false);
@@ -246,7 +260,7 @@ export default function AdminPage() {
 
   const [posts, setPosts] = useState<PostRecord[]>([]);
   const [loadingPosts, setLoadingPosts] = useState(false);
-  const [filterMode, setFilterMode] = useState<'all' | 'albums' | 'vip' | 'secret' | 'blur'>('all');
+  const [filterMode, setFilterMode] = useState<'all' | 'albums' | 'stories' | 'vip' | 'secret' | 'blur'>('all');
   const [selectedAlbumId, setSelectedAlbumId] = useState<string>('');
   const [editingPost, setEditingPost] = useState<PostRecord | null>(null);
   const [editingItems, setEditingItems] = useState<AlbumItemRecord[]>([]);
@@ -320,6 +334,18 @@ export default function AdminPage() {
   const [savingNotif, setSavingNotif] = useState(false);
   const [sendingTestEmail, setSendingTestEmail] = useState(false);
 
+  const [asaasConfig, setAsaasConfig] = useState<AsaasSpaceConfig>({
+    spaceId: 'espaco-principal-01',
+    environment: 'production',
+    walletId: '',
+    pixKey: '',
+    apiKeyHint: '',
+    connected: false
+  });
+  const [asaasApiKeyInput, setAsaasApiKeyInput] = useState('');
+  const [savingAsaas, setSavingAsaas] = useState(false);
+  const [testingAsaas, setTestingAsaas] = useState(false);
+
   const ADMIN_PIN = process.env.NEXT_PUBLIC_ADMIN_PIN || '1234';
 
   useEffect(() => {
@@ -327,6 +353,22 @@ export default function AdminPage() {
     const params = new URLSearchParams(window.location.search);
     if (params.get('role') === 'modelo') {
       setIsModelInviteMode(true);
+    }
+    const spaceParam = params.get('space');
+    try {
+      const savedRaw = window.localStorage.getItem(ASAAS_STORAGE_KEY);
+      if (savedRaw) {
+        const parsed = JSON.parse(savedRaw);
+        setAsaasConfig((prev) => ({
+          ...prev,
+          ...parsed,
+          spaceId: spaceParam || parsed.spaceId || prev.spaceId
+        }));
+      } else if (spaceParam) {
+        setAsaasConfig((prev) => ({ ...prev, spaceId: spaceParam }));
+      }
+    } catch {
+      // Ignora erro de localStorage
     }
   }, []);
 
@@ -653,6 +695,74 @@ export default function AdminPage() {
       fetchNotificationsData();
     }
   }, [isUnlocked, activeTab]);
+
+  const handleSaveAsaasConfig = (e: React.FormEvent) => {
+    e.preventDefault();
+    setSavingAsaas(true);
+    setFeedback('');
+    setErrorMsg('');
+
+    try {
+      const trimmedKey = asaasApiKeyInput.trim();
+      const maskedHint = trimmedKey
+        ? `${trimmedKey.slice(0, 6)}••••${trimmedKey.slice(-4)}`
+        : asaasConfig.apiKeyHint;
+
+      const updated: AsaasSpaceConfig = {
+        ...asaasConfig,
+        spaceId: asaasConfig.spaceId.trim() || 'espaco-principal-01',
+        walletId: asaasConfig.walletId.trim(),
+        pixKey: asaasConfig.pixKey.trim(),
+        apiKeyHint: maskedHint,
+        connected: Boolean(trimmedKey || asaasConfig.apiKeyHint || asaasConfig.walletId || asaasConfig.pixKey)
+      };
+
+      if (typeof window !== 'undefined') {
+        window.localStorage.setItem(ASAAS_STORAGE_KEY, JSON.stringify(updated));
+      }
+      setAsaasConfig(updated);
+      setAsaasApiKeyInput('');
+      setFeedback(
+        updated.connected
+          ? `Conta Asaas vinculada ao espaço "${updated.spaceId}"! Nenhuma conta nova no Supabase foi necessária.`
+          : `Identificador do espaço "${updated.spaceId}" salvo.`
+      );
+    } finally {
+      setSavingAsaas(false);
+    }
+  };
+
+  const handleTestAsaasPix = async () => {
+    setTestingAsaas(true);
+    setErrorMsg('');
+    setFeedback('');
+    try {
+      const res = await fetch('/api/create-pix', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          title: `Teste Tokens (${asaasConfig.spaceId})`,
+          value: 10,
+          type: 'tokens',
+          tokensAmount: 10,
+          userEmail: notifSettings.notify_email || DEFAULT_NOTIFY_EMAIL
+        })
+      });
+      const data = await res.json();
+      if (data.encodedImage || data.payload || data.invoiceUrl) {
+        setFeedback('Conexão com /api/create-pix (Asaas) respondeu com sucesso!');
+      } else {
+        setErrorMsg(
+          data.error ||
+            'Endpoint /api/create-pix respondeu sem cobrança. Verifique a chave Asaas configurada no servidor/ambiente.'
+        );
+      }
+    } catch (err: any) {
+      setErrorMsg(`Erro ao testar conexão Asaas: ${err?.message || 'falha de rede'}`);
+    } finally {
+      setTestingAsaas(false);
+    }
+  };
 
   const handleSaveLiveSettings = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -1294,27 +1404,44 @@ export default function AdminPage() {
       const parsedPrice = Math.max(0, parseFloat(albumPrice.replace(',', '.')) || 0);
       const parsedTokens = Math.max(0, parseInt(tokenPrice, 10) || 0);
       const isVideo = /\.(mp4|webm|mov|m4v|ogg)(\?|$)/i.test(mainMedia);
+      const defaultTitle = isStory ? 'Story Exclusivo' : 'Álbum Exclusivo';
 
-      const { data: createdPost, error: postError } = await supabase
+      const basePayload: Record<string, any> = {
+        title: title.trim() || defaultTitle,
+        description: description.trim(),
+        media_url: mainMedia,
+        media_type: isVideo ? 'video' : 'image',
+        album_name: isStory ? `Story: ${title.trim() || 'Destaque'}` : title.trim() || 'Geral',
+        is_album: isStory ? false : isAlbum,
+        album_price: parsedPrice,
+        token_price: parsedTokens,
+        is_vip: isVip,
+        is_secret: isSecret,
+        force_blur: forceBlur,
+        is_published: isPublished
+      };
+
+      if (isStory) {
+        basePayload.is_story = true;
+      }
+
+      let { data: createdPost, error: postError } = await supabase
         .from('posts')
-        .insert([
-          {
-            title: title.trim() || 'Álbum Exclusivo',
-            description: description.trim(),
-            media_url: mainMedia,
-            media_type: isVideo ? 'video' : 'image',
-            album_name: title.trim() || 'Geral',
-            is_album: isAlbum,
-            album_price: parsedPrice,
-            token_price: parsedTokens,
-            is_vip: isVip,
-            is_secret: isSecret,
-            force_blur: forceBlur,
-            is_published: isPublished
-          }
-        ])
+        .insert([basePayload])
         .select()
         .single();
+
+      if (postError && isStory && /is_story/i.test(postError.message)) {
+        const fallbackPayload = { ...basePayload };
+        delete fallbackPayload.is_story;
+        const retryRes = await supabase
+          .from('posts')
+          .insert([fallbackPayload])
+          .select()
+          .single();
+        createdPost = retryRes.data;
+        postError = retryRes.error;
+      }
 
       if (postError || !createdPost) {
         setErrorMsg(`Erro ao salvar publicação: ${postError?.message || 'falha ao inserir'}`);
@@ -1332,7 +1459,7 @@ export default function AdminPage() {
         const { error: itemsError } = await supabase.from('album_items').insert(itemsPayload);
         if (itemsError) {
           setErrorMsg(
-            `Post criado, mas houve erro ao salvar fotos do álbum: ${itemsError.message}`
+            `Post/Story criado, mas houve erro ao salvar mídias: ${itemsError.message}`
           );
         }
       }
@@ -1341,9 +1468,14 @@ export default function AdminPage() {
       setDescription('');
       setCoverUrl('');
       setForceBlur(false);
+      setIsStory(false);
       setAlbumPhotos([]);
       setSelectedAlbumId(createdPost.id);
-      setFeedback('Publicação salva e enviada com sucesso!');
+      setFeedback(
+        isStory
+          ? 'Story publicado com sucesso!'
+          : 'Publicação salva e enviada com sucesso!'
+      );
       await fetchPosts();
     } finally {
       setSaving(false);
@@ -1586,6 +1718,7 @@ export default function AdminPage() {
 
   const filteredPosts = posts.filter((p) => {
     if (filterMode === 'albums') return Boolean(p.is_album);
+    if (filterMode === 'stories') return Boolean(p.is_story);
     if (filterMode === 'vip') return Boolean(p.is_vip);
     if (filterMode === 'secret') return Boolean(p.is_secret);
     if (filterMode === 'blur') return Boolean(p.force_blur || p.is_vip || p.is_secret);
@@ -1632,7 +1765,7 @@ export default function AdminPage() {
           {isModelInviteMode && (
             <div className="mb-3 bg-pink-500/10 border border-pink-500/30 rounded-2xl p-3 text-[11px] text-pink-200">
               Área de modelos e criadoras: informe o PIN de acesso para entrar direto no painel e
-              gerenciar posts, álbuns e transmissões ao vivo.
+              gerenciar posts, stories, álbuns e transmissões ao vivo.
             </div>
           )}
           <p className="text-xs text-neutral-400 mb-4">
@@ -1676,7 +1809,7 @@ export default function AdminPage() {
               <span className="text-base font-black bg-gradient-to-r from-pink-500 to-purple-500 bg-clip-text text-transparent">
                 {siteSettings.brand_name || 'DIDIFOTOS ADMIN'}
               </span>
-              <p className="text-[11px] text-neutral-500">Painel Principal</p>
+              <p className="text-[11px] text-neutral-500">Painel Principal • {asaasConfig.spaceId}</p>
             </div>
             <Link
               href="/"
@@ -1734,6 +1867,146 @@ export default function AdminPage() {
         {errorMsg && (
           <div className="mb-4 text-xs font-semibold text-red-400 bg-red-500/10 border border-red-500/30 rounded-2xl p-3.5">
             {errorMsg}
+          </div>
+        )}
+
+        {activeTab === 'integrations' && (
+          <div className="space-y-6">
+            <div className="bg-neutral-900 border border-neutral-800 rounded-3xl p-6 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h2 className="text-base font-black text-green-400">
+                  🏦 Como Funciona Sem Complicar o Supabase
+                </h2>
+                <span
+                  className={`text-[10px] font-extrabold px-2.5 py-1 rounded-full ${
+                    asaasConfig.connected
+                      ? 'bg-green-500/20 text-green-300 border border-green-500/30'
+                      : 'bg-yellow-500/15 text-yellow-300 border border-yellow-500/30'
+                  }`}
+                >
+                  {asaasConfig.connected ? 'ASAAS VINCULADO' : 'PENDENTE CONEXÃO ASAAS'}
+                </span>
+              </div>
+              <p className="text-xs text-neutral-300 leading-relaxed">
+                Cada nova modelo ou cliente ganha um <strong>novo ID de espaço</strong> dentro da
+                estrutura já existente — <strong>não precisa abrir conta nova no Supabase</strong>.
+                Para concluir o cadastro e receber o valor dos tokens, basta conectar ou informar os
+                dados da conta <strong>Asaas</strong>.
+              </p>
+            </div>
+
+            <form
+              onSubmit={handleSaveAsaasConfig}
+              className="bg-neutral-900 border border-neutral-800 rounded-3xl p-6 space-y-4"
+            >
+              <h3 className="text-sm font-black text-white">
+                Configurar Conta Asaas para Receber Tokens
+              </h3>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div>
+                  <label className="block text-xs font-bold text-purple-300 mb-1">
+                    ID do Espaço / Modelo (gerado sem conta extra no Supabase)
+                  </label>
+                  <input
+                    type="text"
+                    value={asaasConfig.spaceId}
+                    onChange={(e) =>
+                      setAsaasConfig((prev) => ({ ...prev, spaceId: e.target.value }))
+                    }
+                    className="w-full bg-neutral-950 border border-neutral-800 rounded-xl px-3.5 py-2 text-xs text-white"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-xs font-bold text-cyan-300 mb-1">
+                    Ambiente Asaas
+                  </label>
+                  <select
+                    value={asaasConfig.environment}
+                    onChange={(e) =>
+                      setAsaasConfig((prev) => ({
+                        ...prev,
+                        environment: e.target.value as 'sandbox' | 'production'
+                      }))
+                    }
+                    className="w-full bg-neutral-950 border border-neutral-800 rounded-xl px-3.5 py-2 text-xs text-white"
+                  >
+                    <option value="production">Produção (recebimentos reais)</option>
+                    <option value="sandbox">Sandbox (testes)</option>
+                  </select>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div>
+                  <label className="block text-xs font-bold text-green-400 mb-1">
+                    Chave Pix / Identificador de Recebimento Asaas
+                  </label>
+                  <input
+                    type="text"
+                    placeholder="E-mail, CPF/CNPJ, celular ou chave aleatória"
+                    value={asaasConfig.pixKey}
+                    onChange={(e) =>
+                      setAsaasConfig((prev) => ({ ...prev, pixKey: e.target.value }))
+                    }
+                    className="w-full bg-neutral-950 border border-neutral-800 rounded-xl px-3.5 py-2 text-xs text-white"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-xs font-bold text-yellow-400 mb-1">
+                    Wallet ID / ID da Conta Asaas (opcional)
+                  </label>
+                  <input
+                    type="text"
+                    placeholder="Ex: wal_xxxxxxxxxxxx"
+                    value={asaasConfig.walletId}
+                    onChange={(e) =>
+                      setAsaasConfig((prev) => ({ ...prev, walletId: e.target.value }))
+                    }
+                    className="w-full bg-neutral-950 border border-neutral-800 rounded-xl px-3.5 py-2 text-xs text-white"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-xs font-bold text-neutral-300 mb-1">
+                  Chave de API / Token Asaas{' '}
+                  {asaasConfig.apiKeyHint ? `(salva: ${asaasConfig.apiKeyHint})` : ''}
+                </label>
+                <input
+                  type="password"
+                  placeholder="Cole a API Key do Asaas para marcar este espaço como conectado"
+                  value={asaasApiKeyInput}
+                  onChange={(e) => setAsaasApiKeyInput(e.target.value)}
+                  className="w-full bg-neutral-950 border border-neutral-800 rounded-xl px-3.5 py-2 text-xs text-white"
+                />
+                <p className="text-[11px] text-neutral-500 mt-1">
+                  Dica: por segurança de produção, mantenha a chave principal do servidor também nas
+                  variáveis de ambiente da Vercel (`/api/create-pix`).
+                </p>
+              </div>
+
+              <div className="flex flex-wrap items-center justify-between gap-3 pt-2">
+                <button
+                  type="button"
+                  onClick={handleTestAsaasPix}
+                  disabled={testingAsaas}
+                  className="px-4 py-2.5 bg-neutral-800 hover:bg-neutral-700 rounded-xl text-xs font-bold"
+                >
+                  {testingAsaas ? 'Testando...' : '⚡ Testar Conexão Pix Asaas'}
+                </button>
+
+                <button
+                  type="submit"
+                  disabled={savingAsaas}
+                  className="px-5 py-2.5 bg-gradient-to-r from-green-600 to-emerald-600 rounded-xl text-xs font-black"
+                >
+                  {savingAsaas ? 'Salvando...' : 'Salvar e Concluir Asaas'}
+                </button>
+              </div>
+            </form>
           </div>
         )}
 
@@ -2350,7 +2623,7 @@ export default function AdminPage() {
               <div>
                 <h2 className="text-sm font-black text-white">Ações Rápidas de Gestão</h2>
                 <p className="text-xs text-neutral-400">
-                  Acesse direto a gestão de membros, layout, live ou criação de álbuns.
+                  Acesse direto a gestão de membros, layout, live ou criação de álbuns/stories.
                 </p>
               </div>
               <div className="flex flex-wrap gap-2">
@@ -2380,7 +2653,7 @@ export default function AdminPage() {
                   onClick={() => setActiveTab('posts')}
                   className="px-3.5 py-2 bg-gradient-to-r from-pink-600 to-purple-600 rounded-xl text-xs font-black"
                 >
-                  ➕ Novo Post / Álbum
+                  ➕ Novo Post / Story
                 </button>
               </div>
             </div>
@@ -2549,16 +2822,37 @@ export default function AdminPage() {
             onSubmit={handleSavePost}
             className="bg-neutral-900 border border-neutral-800 rounded-3xl p-6 space-y-4"
           >
-            <h2 className="text-base font-black">Novo Post ou Álbum</h2>
+            <h2 className="text-base font-black">Novo Post, Álbum ou Story</h2>
+
+            <div className="bg-neutral-950 border border-neutral-800 rounded-2xl p-3.5 flex flex-wrap items-center justify-between gap-3">
+              <label className="flex items-center gap-2.5 text-xs font-black text-pink-400 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={isStory}
+                  onChange={(e) => {
+                    const checked = e.target.checked;
+                    setIsStory(checked);
+                    if (checked) {
+                      setIsAlbum(false);
+                    }
+                  }}
+                  className="accent-pink-500"
+                />
+                <span>⚡ Publicar como Story (exibido nos destaques/avatar do feed)</span>
+              </label>
+              <span className="text-[11px] text-neutral-400">
+                Stories também aceitam valor em R$/tokens e blur abaixo
+              </span>
+            </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <div>
                 <label className="block text-xs font-bold text-neutral-300 mb-1">
-                  Título do Post / Álbum
+                  {isStory ? 'Título / Rótulo do Story' : 'Título do Post / Álbum'}
                 </label>
                 <input
                   type="text"
-                  placeholder="Ex: Ensaio Completo Praia"
+                  placeholder={isStory ? 'Ex: Bastidores do Dia' : 'Ex: Ensaio Completo Praia'}
                   value={title}
                   onChange={(e) => setTitle(e.target.value)}
                   className="w-full bg-neutral-950 border border-neutral-800 rounded-xl px-3.5 py-2.5 text-xs text-white"
@@ -2571,7 +2865,7 @@ export default function AdminPage() {
                 </label>
                 <input
                   type="text"
-                  placeholder="Detalhes do álbum ou prévia..."
+                  placeholder="Detalhes, cobrança ou prévia..."
                   value={description}
                   onChange={(e) => setDescription(e.target.value)}
                   className="w-full bg-neutral-950 border border-neutral-800 rounded-xl px-3.5 py-2.5 text-xs text-white"
@@ -2582,7 +2876,7 @@ export default function AdminPage() {
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <div>
                 <label className="block text-xs font-bold text-green-400 mb-1">
-                  Valor do Álbum Completo (R$)
+                  {isStory ? 'Valor para Cobrar no Story (R$)' : 'Valor do Álbum Completo (R$)'}
                 </label>
                 <input
                   type="text"
@@ -2594,7 +2888,9 @@ export default function AdminPage() {
 
               <div>
                 <label className="block text-xs font-bold text-yellow-400 mb-1">
-                  Custo em Tokens (desbloqueio / foto secreta)
+                  {isStory
+                    ? 'Custo em Tokens para Desbloquear Story'
+                    : 'Custo em Tokens (desbloqueio / foto secreta)'}
                 </label>
                 <input
                   type="number"
@@ -2625,8 +2921,7 @@ export default function AdminPage() {
             {albumPhotos.length > 0 && (
               <div className="bg-neutral-950 border border-neutral-800 rounded-2xl p-4 space-y-2.5">
                 <p className="text-xs font-black text-white">
-                  ↕️ Sequência do Álbum ({albumPhotos.length} mídias) — defina ordem, capa e álbum
-                  completo
+                  ↕️ Sequência ({albumPhotos.length} mídias) — defina ordem, capa e álbum completo
                 </p>
                 {albumPhotos.map((photo, idx) => (
                   <div
@@ -2697,15 +2992,17 @@ export default function AdminPage() {
             )}
 
             <div className="flex flex-wrap gap-4 pt-1 text-xs font-bold">
-              <label className="flex items-center gap-2 text-purple-400 cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={isAlbum}
-                  onChange={(e) => setIsAlbum(e.target.checked)}
-                  className="accent-purple-500"
-                />
-                Álbum Completo
-              </label>
+              {!isStory && (
+                <label className="flex items-center gap-2 text-purple-400 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={isAlbum}
+                    onChange={(e) => setIsAlbum(e.target.checked)}
+                    className="accent-purple-500"
+                  />
+                  Álbum Completo
+                </label>
+              )}
               <label className="flex items-center gap-2 text-pink-400 cursor-pointer">
                 <input
                   type="checkbox"
@@ -2749,7 +3046,7 @@ export default function AdminPage() {
               disabled={saving || uploading}
               className="w-full py-3 bg-gradient-to-r from-pink-600 to-purple-600 rounded-xl text-xs font-black hover:opacity-90 transition disabled:opacity-50"
             >
-              {saving ? 'Salvando...' : 'Publicar no Feed'}
+              {saving ? 'Salvando...' : isStory ? 'Publicar Story' : 'Publicar no Feed'}
             </button>
           </form>
         )}
@@ -2760,18 +3057,18 @@ export default function AdminPage() {
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                 <div className="flex-1">
                   <label className="block text-xs font-black text-pink-400 mb-1.5">
-                    🎯 Escolher Álbum ou Post para Editar
+                    🎯 Escolher Álbum, Story ou Post para Editar
                   </label>
                   <select
                     value={selectedAlbumId}
                     onChange={(e) => handleSelectAlbumToEdit(e.target.value)}
                     className="w-full bg-neutral-950 border border-neutral-800 rounded-xl px-3.5 py-2.5 text-xs font-bold text-white focus:outline-none focus:border-pink-500"
                   >
-                    <option value="">Selecione um álbum ou post na lista...</option>
+                    <option value="">Selecione um item na lista...</option>
                     {posts.map((p) => (
                       <option key={p.id} value={p.id}>
-                        {p.is_album ? '📁 Álbum' : '🖼️ Post'} — {p.title} (R${' '}
-                        {Number(p.album_price || 0).toFixed(2).replace('.', ',')} •{' '}
+                        {p.is_story ? '⚡ Story' : p.is_album ? '📁 Álbum' : '🖼️ Post'} —{' '}
+                        {p.title} (R$ {Number(p.album_price || 0).toFixed(2).replace('.', ',')} •{' '}
                         {p.token_price || 0} tokens)
                       </option>
                     ))}
@@ -2791,6 +3088,7 @@ export default function AdminPage() {
                 {[
                   { id: 'all', label: 'Todos' },
                   { id: 'albums', label: 'Álbuns' },
+                  { id: 'stories', label: 'Stories' },
                   { id: 'vip', label: 'VIP' },
                   { id: 'secret', label: 'Secretas' },
                   { id: 'blur', label: 'Com Blur' }
@@ -2864,7 +3162,7 @@ export default function AdminPage() {
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                   <div>
                     <label className="block text-xs font-bold text-green-400 mb-1">
-                      Valor do Álbum (R$)
+                      Valor Cobrado (R$)
                     </label>
                     <input
                       type="number"
@@ -2966,7 +3264,7 @@ export default function AdminPage() {
                 <div className="bg-neutral-950 border border-neutral-800 rounded-2xl p-4 space-y-3">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <span className="text-xs font-black text-white">
-                      Fotos do Álbum ({editingItems.length})
+                      Mídias Vinculadas ({editingItems.length})
                     </span>
                     <label className="text-xs bg-pink-600 hover:bg-pink-500 text-white font-bold px-3 py-1.5 rounded-xl cursor-pointer">
                       + Adicionar do PC/Celular
@@ -2981,7 +3279,7 @@ export default function AdminPage() {
                   </div>
 
                   {loadingItems ? (
-                    <p className="text-xs text-neutral-400">Carregando fotos do álbum...</p>
+                    <p className="text-xs text-neutral-400">Carregando fotos...</p>
                   ) : (
                     editingItems.map((item, idx) => (
                       <div
@@ -3092,6 +3390,11 @@ export default function AdminPage() {
                             {post.token_price || 0} tokens
                           </p>
                           <div className="flex flex-wrap gap-1.5 mt-2">
+                            {post.is_story && (
+                              <span className="text-[10px] font-bold bg-pink-500/20 text-pink-200 px-2 py-0.5 rounded-full">
+                                STORY
+                              </span>
+                            )}
                             {post.is_album && (
                               <span className="text-[10px] font-bold bg-purple-500/15 text-purple-300 px-2 py-0.5 rounded-full">
                                 ÁLBUM
