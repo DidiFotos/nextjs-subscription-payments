@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import Link from 'next/link';
 import { createClient } from '@/utils/supabase/client';
 
@@ -280,7 +280,6 @@ export default function AdminPage() {
   const [likesTotalCount, setLikesTotalCount] = useState<number>(0);
   const [commentsTotalCount, setCommentsTotalCount] = useState<number>(0);
 
-  // Live + Câmera/Microfone direto no App
   const [liveSettings, setLiveSettings] = useState<LiveSettingsRecord>({
     id: 1,
     is_live: false,
@@ -294,7 +293,6 @@ export default function AdminPage() {
   const localVideoRef = useRef<HTMLVideoElement | null>(null);
   const mediaStreamRef = useRef<MediaStream | null>(null);
 
-  // Presentes & Pix
   const [gifts, setGifts] = useState<GiftRecord[]>([]);
   const [giftOrders, setGiftOrders] = useState<GiftOrderRecord[]>([]);
   const [giftName, setGiftName] = useState('');
@@ -310,7 +308,6 @@ export default function AdminPage() {
     encodedImage?: string;
   } | null>(null);
 
-  // E-mail & Pagamentos
   const [notifSettings, setNotifSettings] = useState<NotificationSettingsRecord>({
     id: 1,
     notify_email: DEFAULT_NOTIFY_EMAIL,
@@ -473,7 +470,7 @@ export default function AdminPage() {
           setLiveSessions(sessionRows);
         }
       } catch {
-        // Ignora caso tabela live_sessions ainda não tenha sido criada
+        // Ignora caso tabela live_sessions ainda não exista
       }
     } finally {
       setLoadingMembers(false);
@@ -1569,7 +1566,11 @@ export default function AdminPage() {
     return mins > 0 ? `${mins}m ${secs}s` : `${secs}s`;
   };
 
-  const projectToMap = (lat: number | null | undefined, lon: number | null | undefined, idx: number) => {
+  const projectToMap = (
+    lat: number | null | undefined,
+    lon: number | null | undefined,
+    idx: number
+  ) => {
     if (typeof lat === 'number' && typeof lon === 'number') {
       const x = ((lon + 180) / 360) * 100;
       const y = ((90 - lat) / 180) * 100;
@@ -1630,7 +1631,8 @@ export default function AdminPage() {
           </div>
           {isModelInviteMode && (
             <div className="mb-3 bg-pink-500/10 border border-pink-500/30 rounded-2xl p-3 text-[11px] text-pink-200">
-              Área de modelos e criadoras: informe o PIN de acesso para entrar direto no painel e gerenciar posts, álbuns e transmissões ao vivo.
+              Área de modelos e criadoras: informe o PIN de acesso para entrar direto no painel e
+              gerenciar posts, álbuns e transmissões ao vivo.
             </div>
           )}
           <p className="text-xs text-neutral-400 mb-4">
@@ -1655,7 +1657,7 @@ export default function AdminPage() {
     );
   }
 
-  const currentItem = MENU_ITEMS.find((m) => m.id === activeTab)!;
+  const currentItem = MENU_ITEMS.find((m) => m.id === activeTab) || MENU_ITEMS[0];
   const effectivePreviewTokens = Math.max(
     tokenSettings.min_tokens_purchase,
     Number(previewTokensQty) || tokenSettings.min_tokens_purchase
@@ -1690,6 +1692,7 @@ export default function AdminPage() {
               return (
                 <button
                   key={item.id}
+                  type="button"
                   onClick={() => {
                     setActiveTab(item.id);
                     setFeedback('');
@@ -1745,7 +1748,8 @@ export default function AdminPage() {
                   📡 Abrir Live pelo App & Exibir no Feed
                 </h2>
                 <p className="text-xs text-neutral-400">
-                  Ligue sua câmera/microfone direto no aplicativo ou informe um link de sala/embed e ative a exibição no feed.
+                  Ligue sua câmera/microfone direto no aplicativo ou informe um link de sala/embed e
+                  ative a exibição no feed.
                 </p>
               </div>
               <button
@@ -1772,7 +1776,7 @@ export default function AdminPage() {
                 <div className="flex items-center justify-between text-xs">
                   <span className="font-bold text-green-400">● Câmera ativa no dispositivo</span>
                   <span className="text-neutral-400">
-                    Lembre de marcar &quot;Transmissão AO VIVO ativada no Feed&quot; e salvar abaixo
+                    Marque &quot;Transmissão AO VIVO ativada no Feed&quot; e salve abaixo
                   </span>
                 </div>
                 <video
@@ -2152,7 +2156,8 @@ export default function AdminPage() {
               <h3 className="text-sm font-black text-white">Registro de Notificações</h3>
               {notifLogs.length === 0 ? (
                 <p className="text-xs text-neutral-400">
-                  Nenhuma notificação registrada ainda. Clique em Testar Notificação por E-mail para testar.
+                  Nenhuma notificação registrada ainda. Clique em Testar Notificação por E-mail para
+                  testar.
                 </p>
               ) : (
                 notifLogs.map((log) => (
@@ -2181,7 +2186,9 @@ export default function AdminPage() {
             <div className="flex items-center justify-between bg-neutral-900 border border-neutral-800 rounded-2xl p-3.5">
               <div className="flex items-center gap-2 text-xs font-bold text-green-400">
                 <span className="w-2.5 h-2.5 rounded-full bg-green-400 inline-block animate-pulse" />
-                <span>Painel Operacional Ativo • {activeOnlineCount} sessão(ões) online agora</span>
+                <span>
+                  Painel Operacional Ativo • {activeOnlineCount} sessão(ões) online agora
+                </span>
               </div>
               <button
                 type="button"
@@ -2242,7 +2249,6 @@ export default function AdminPage() {
               </div>
             </div>
 
-            {/* Globo Ao Vivo & Tempo na Página (estilo Shopify) */}
             <div className="bg-neutral-900 border border-neutral-800 rounded-3xl p-5 space-y-4">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div>
@@ -2312,7 +2318,8 @@ export default function AdminPage() {
                 <div className="bg-neutral-950 border border-neutral-800 rounded-2xl p-3 space-y-2 max-h-56 overflow-y-auto">
                   {liveSessions.length === 0 ? (
                     <p className="text-xs text-neutral-500 py-8 text-center">
-                      Nenhuma sessão ativa registrada ainda. Abra o feed em outra aba e aguarde alguns segundos.
+                      Nenhuma sessão ativa registrada ainda. Abra o feed em outra aba e aguarde alguns
+                      segundos.
                     </p>
                   ) : (
                     liveSessions.map((sess) => (
@@ -2618,7 +2625,8 @@ export default function AdminPage() {
             {albumPhotos.length > 0 && (
               <div className="bg-neutral-950 border border-neutral-800 rounded-2xl p-4 space-y-2.5">
                 <p className="text-xs font-black text-white">
-                  ↕️ Sequência do Álbum ({albumPhotos.length} mídias) — defina ordem, capa e álbum completo
+                  ↕️ Sequência do Álbum ({albumPhotos.length} mídias) — defina ordem, capa e álbum
+                  completo
                 </p>
                 {albumPhotos.map((photo, idx) => (
                   <div
