@@ -259,26 +259,40 @@ export default function CreatorFeed({ user }: CreatorFeedProps) {
   const [generatingPix, setGeneratingPix] = useState(false);
 
   useEffect(() => {
-    if (user?.email) {
-      setCommentAuthor(user.email.split('@')[0]);
-    }
-  }, [user]);
+  if (typeof window === 'undefined') return;
 
-  useEffect(() => {
-    const init = async () => {
-      const showDemos = await fetchSiteAndTokenConfig();
-      await fetchLiveAndGifts();
-      await fetchPosts(showDemos);
-      await fetchLikesAndComments();
-      if (user) {
-        fetchUserProfile();
-      } else {
-        setIsBlocked(false);
-      }
-    };
-    init();
-  }, [user]);
+  let sessionId = sessionStorage.getItem('didifotos_live_session_id');
+  if (!sessionId) {
+    sessionId = `sess_${Date.now()}_${Math.random().toString(36).slice(2, 9)}`;
+    sessionStorage.setItem('didifotos_live_session_id', sessionId);
+  }
 
+  let startedAt = sessionStorage.getItem('didifotos_live_started_at');
+  if (!startedAt) {
+    startedAt = new Date().toISOString();
+    sessionStorage.setItem('didifotos_live_started_at', startedAt);
+  }
+
+  const sendPresence = () => {
+    fetch('/api/presence', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        sessionId,
+        startedAt,
+        userId: user?.id || null,
+        visitorLabel: user?.email || 'Visitante',
+        role,
+        pagePath: window.location.pathname
+      })
+    }).catch(() => {});
+  };
+
+  sendPresence();
+  const timer = window.setInterval(sendPresence, 15000);
+  return () => window.clearInterval(timer);
+}, [user, role]);
+  
   const fetchSiteAndTokenConfig = async (): Promise<boolean> => {
     let allowDemos = DEFAULT_SITE_SETTINGS.show_demo_posts;
     try {
