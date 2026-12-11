@@ -10,6 +10,7 @@ type AdminTab =
   | 'overview'
   | 'posts'
   | 'feed_manager'
+  | 'layout'
   | 'tokens'
   | 'members'
   | 'live'
@@ -46,15 +47,25 @@ interface PostRecord {
   created_at?: string;
 }
 
+interface StoryItemRecord {
+  id: string;
+  label: string;
+  image: string;
+}
+
 interface SiteSettingsRecord {
   id: number;
   brand_name: string;
   creator_handle: string;
   bio_text: string;
+  avatar_url: string;
   vip_price_brl: number;
   vip_duration_days: number;
   vip_badge_text: string;
   vip_description: string;
+  show_demo_posts: boolean;
+  show_stories: boolean;
+  stories_json: StoryItemRecord[];
 }
 
 interface TokenSettingsRecord {
@@ -83,6 +94,7 @@ const MENU_ITEMS: { id: AdminTab; label: string; icon: string; desc: string }[] 
   { id: 'overview', label: 'Estatísticas & Online', icon: '📊', desc: 'Membros online, entradas e métricas' },
   { id: 'posts', label: 'Criar Post / Álbum', icon: '➕', desc: 'Upload do PC/celular, sequência e valores' },
   { id: 'feed_manager', label: 'Álbuns & Fotos no Feed', icon: '🗂️', desc: 'Escolher álbum, editar, blur, preço e excluir' },
+  { id: 'layout', label: 'Layout & Mídia', icon: '🎨', desc: 'Avatar, stories, fotos demo e elementos do feed' },
   { id: 'tokens', label: 'VIP, Tokens & Popup', icon: '🪙', desc: 'Valor da área VIP, regras de tokens, pacotes e popup' },
   { id: 'members', label: 'Membros & Bloqueio', icon: '👥', desc: 'Controle de acesso, VIP, tokens e bloqueios' },
   { id: 'live', label: 'Transmissão (Live)', icon: '📡', desc: 'Compartilhar live, chat com tokens e presentes' },
@@ -90,16 +102,29 @@ const MENU_ITEMS: { id: AdminTab; label: string; icon: string; desc: string }[] 
   { id: 'notifications', label: 'E-mail & Pagamentos', icon: '✉️', desc: 'Avisos por e-mail em compras, mimos e tokens' }
 ];
 
+const DEFAULT_STORIES: StoryItemRecord[] = [
+  { id: 's1', label: 'Destaques', image: 'https://picsum.photos/120/120?random=50' },
+  { id: 's2', label: 'Ensaios', image: 'https://picsum.photos/120/120?random=51' },
+  { id: 's3', label: 'Bastidores', image: 'https://picsum.photos/120/120?random=52' },
+  { id: 's4', label: 'Ao Vivo', image: 'https://picsum.photos/120/120?random=53' },
+  { id: 's5', label: 'Pedidos', image: 'https://picsum.photos/120/120?random=54' }
+];
+
 const DEFAULT_SITE_SETTINGS: SiteSettingsRecord = {
   id: 1,
   brand_name: 'DIDIFOTOS VIP',
   creator_handle: 'Didifotos Official',
   bio_text: 'Conteúdos exclusivos, álbuns completos, fotos secretas e transmissões.',
+  avatar_url:
+    'https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&w=200&q=80',
   vip_price_brl: 49.9,
   vip_duration_days: 30,
   vip_badge_text: 'Acesso VIP Liberado',
   vip_description:
-    'Desbloqueie conteúdos VIP, acompanhe novidades exclusivas e tenha vantagens na plataforma.'
+    'Desbloqueie conteúdos VIP, acompanhe novidades exclusivas e tenha vantagens na plataforma.',
+  show_demo_posts: false,
+  show_stories: true,
+  stories_json: DEFAULT_STORIES
 };
 
 const DEFAULT_TOKEN_SETTINGS: TokenSettingsRecord = {
@@ -158,7 +183,6 @@ export default function AdminPage() {
   const [loadingItems, setLoadingItems] = useState(false);
   const [savingEdit, setSavingEdit] = useState(false);
 
-  // Configurações VIP + Site + Tokens + Pacotes
   const [siteSettings, setSiteSettings] = useState<SiteSettingsRecord>(DEFAULT_SITE_SETTINGS);
   const [savingSiteSettings, setSavingSiteSettings] = useState(false);
 
@@ -227,20 +251,29 @@ export default function AdminPage() {
         .maybeSingle();
 
       if (siteError) {
-        setErrorMsg(`Erro ao carregar configurações do site/VIP: ${siteError.message}`);
+        setErrorMsg(`Erro ao carregar configurações do site/layout: ${siteError.message}`);
       } else if (siteData) {
+        const parsedStories =
+          Array.isArray(siteData.stories_json) && siteData.stories_json.length > 0
+            ? siteData.stories_json
+            : DEFAULT_STORIES;
+
         setSiteSettings({
           id: 1,
           brand_name: siteData.brand_name || DEFAULT_SITE_SETTINGS.brand_name,
           creator_handle: siteData.creator_handle || DEFAULT_SITE_SETTINGS.creator_handle,
           bio_text: siteData.bio_text || DEFAULT_SITE_SETTINGS.bio_text,
+          avatar_url: siteData.avatar_url || DEFAULT_SITE_SETTINGS.avatar_url,
           vip_price_brl: Number(siteData.vip_price_brl ?? DEFAULT_SITE_SETTINGS.vip_price_brl),
           vip_duration_days: Math.max(
             1,
             Number(siteData.vip_duration_days ?? DEFAULT_SITE_SETTINGS.vip_duration_days)
           ),
           vip_badge_text: siteData.vip_badge_text || DEFAULT_SITE_SETTINGS.vip_badge_text,
-          vip_description: siteData.vip_description || DEFAULT_SITE_SETTINGS.vip_description
+          vip_description: siteData.vip_description || DEFAULT_SITE_SETTINGS.vip_description,
+          show_demo_posts: Boolean(siteData.show_demo_posts ?? false),
+          show_stories: Boolean(siteData.show_stories ?? true),
+          stories_json: parsedStories
         });
       }
 
@@ -287,10 +320,10 @@ export default function AdminPage() {
 
   useEffect(() => {
     if (!isUnlocked) return;
-    if (activeTab === 'feed_manager' || activeTab === 'posts') {
+    if (activeTab === 'feed_manager' || activeTab === 'posts' || activeTab === 'layout') {
       fetchPosts();
     }
-    if (activeTab === 'tokens') {
+    if (activeTab === 'tokens' || activeTab === 'layout') {
       fetchTokenAndSiteConfig();
     }
   }, [isUnlocked, activeTab]);
@@ -304,15 +337,28 @@ export default function AdminPage() {
     setErrorMsg('');
 
     try {
+      const cleanStories =
+        Array.isArray(siteSettings.stories_json) && siteSettings.stories_json.length > 0
+          ? siteSettings.stories_json.map((st, idx) => ({
+              id: st.id || `story_${idx + 1}`,
+              label: st.label.trim() || `Destaque ${idx + 1}`,
+              image: st.image.trim() || DEFAULT_STORIES[idx % DEFAULT_STORIES.length].image
+            }))
+          : DEFAULT_STORIES;
+
       const payload = {
         id: 1,
         brand_name: siteSettings.brand_name.trim() || DEFAULT_SITE_SETTINGS.brand_name,
         creator_handle: siteSettings.creator_handle.trim() || DEFAULT_SITE_SETTINGS.creator_handle,
         bio_text: siteSettings.bio_text.trim() || DEFAULT_SITE_SETTINGS.bio_text,
+        avatar_url: siteSettings.avatar_url.trim() || DEFAULT_SITE_SETTINGS.avatar_url,
         vip_price_brl: Math.max(0, Number(siteSettings.vip_price_brl) || 0),
         vip_duration_days: Math.max(1, Math.floor(Number(siteSettings.vip_duration_days) || 30)),
         vip_badge_text: siteSettings.vip_badge_text.trim() || DEFAULT_SITE_SETTINGS.vip_badge_text,
         vip_description: siteSettings.vip_description.trim() || DEFAULT_SITE_SETTINGS.vip_description,
+        show_demo_posts: Boolean(siteSettings.show_demo_posts),
+        show_stories: Boolean(siteSettings.show_stories),
+        stories_json: cleanStories,
         updated_at: new Date().toISOString()
       };
 
@@ -321,15 +367,115 @@ export default function AdminPage() {
         .upsert(payload, { onConflict: 'id' });
 
       if (error) {
-        setErrorMsg(`Erro ao salvar configurações da Área VIP e site: ${error.message}`);
+        setErrorMsg(`Erro ao salvar configurações de Layout / Área VIP: ${error.message}`);
         return;
       }
 
       setSiteSettings(payload);
-      setFeedback('Valor da Área VIP e configurações do site salvos com sucesso!');
+      setFeedback('Configurações de layout, avatar, stories e Área VIP salvas com sucesso!');
     } finally {
       setSavingSiteSettings(false);
     }
+  };
+
+  const uploadFilesToStorage = async (files: FileList | File[]): Promise<string[]> => {
+    if (!supabase) {
+      setErrorMsg('Cliente Supabase não inicializado. Confira as variáveis de ambiente na Vercel.');
+      return [];
+    }
+
+    const uploadedUrls: string[] = [];
+
+    for (const file of Array.from(files)) {
+      if (file.size > MAX_FILE_SIZE_MB * 1024 * 1024) {
+        setErrorMsg(`"${file.name}" excede o limite de ${MAX_FILE_SIZE_MB}MB.`);
+        continue;
+      }
+
+      const rawExt = file.name.split('.').pop()?.toLowerCase().replace(/[^a-z0-9]/g, '') || 'jpg';
+      const filePath = `uploads/${Date.now()}_${Math.random().toString(36).slice(2, 8)}.${rawExt}`;
+
+      const { error: uploadError } = await supabase.storage
+        .from('media')
+        .upload(filePath, file, {
+          cacheControl: '3600',
+          upsert: false,
+          contentType: file.type || undefined
+        });
+
+      if (uploadError) {
+        setErrorMsg(`Erro no upload (${file.name}): ${uploadError.message}`);
+        continue;
+      }
+
+      const { data: publicData } = supabase.storage.from('media').getPublicUrl(filePath);
+      if (publicData?.publicUrl && publicData.publicUrl.startsWith('http')) {
+        uploadedUrls.push(publicData.publicUrl);
+      } else {
+        setErrorMsg(`URL pública inválida gerada para ${file.name}.`);
+      }
+    }
+
+    return uploadedUrls;
+  };
+
+  const handleAvatarUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    if (!e.target.files || e.target.files.length === 0) return;
+    setUploading(true);
+    setErrorMsg('');
+    setFeedback('');
+    try {
+      const urls = await uploadFilesToStorage([e.target.files[0]]);
+      if (urls[0]) {
+        setSiteSettings((prev) => ({ ...prev, avatar_url: urls[0] }));
+        setFeedback('Foto de avatar enviada! Clique em Salvar Layout & Visual para gravar.');
+      }
+    } finally {
+      setUploading(false);
+      e.target.value = '';
+    }
+  };
+
+  const handleStoryImageUpload = async (index: number, e: React.ChangeEvent<HTMLInputElement>) => {
+    if (!e.target.files || e.target.files.length === 0) return;
+    setUploading(true);
+    setErrorMsg('');
+    try {
+      const urls = await uploadFilesToStorage([e.target.files[0]]);
+      if (urls[0]) {
+        setSiteSettings((prev) => {
+          const next = [...prev.stories_json];
+          if (next[index]) {
+            next[index] = { ...next[index], image: urls[0] };
+          }
+          return { ...prev, stories_json: next };
+        });
+      }
+    } finally {
+      setUploading(false);
+      e.target.value = '';
+    }
+  };
+
+  const handleAddStory = () => {
+    setSiteSettings((prev) => ({
+      ...prev,
+      stories_json: [
+        ...prev.stories_json,
+        {
+          id: `story_${Date.now()}`,
+          label: `Novo Destaque ${prev.stories_json.length + 1}`,
+          image: DEFAULT_STORIES[prev.stories_json.length % DEFAULT_STORIES.length].image
+        }
+      ]
+    }));
+  };
+
+  const handleRemoveStory = (index: number) => {
+    setSiteSettings((prev) => ({
+      ...prev,
+      stories_json: prev.stories_json.filter((_, idx) => idx !== index)
+    }));
   };
 
   const handleSaveTokenSettings = async (e: React.FormEvent) => {
@@ -491,47 +637,6 @@ export default function AdminPage() {
       setEditingPackage(null);
     }
     setFeedback('Pacote removido.');
-  };
-
-  const uploadFilesToStorage = async (files: FileList | File[]): Promise<string[]> => {
-    if (!supabase) {
-      setErrorMsg('Cliente Supabase não inicializado. Confira as variáveis de ambiente na Vercel.');
-      return [];
-    }
-
-    const uploadedUrls: string[] = [];
-
-    for (const file of Array.from(files)) {
-      if (file.size > MAX_FILE_SIZE_MB * 1024 * 1024) {
-        setErrorMsg(`"${file.name}" excede o limite de ${MAX_FILE_SIZE_MB}MB.`);
-        continue;
-      }
-
-      const rawExt = file.name.split('.').pop()?.toLowerCase().replace(/[^a-z0-9]/g, '') || 'jpg';
-      const filePath = `uploads/${Date.now()}_${Math.random().toString(36).slice(2, 8)}.${rawExt}`;
-
-      const { error: uploadError } = await supabase.storage
-        .from('media')
-        .upload(filePath, file, {
-          cacheControl: '3600',
-          upsert: false,
-          contentType: file.type || undefined
-        });
-
-      if (uploadError) {
-        setErrorMsg(`Erro no upload (${file.name}): ${uploadError.message}`);
-        continue;
-      }
-
-      const { data: publicData } = supabase.storage.from('media').getPublicUrl(filePath);
-      if (publicData?.publicUrl && publicData.publicUrl.startsWith('http')) {
-        uploadedUrls.push(publicData.publicUrl);
-      } else {
-        setErrorMsg(`URL pública inválida gerada para ${file.name}.`);
-      }
-    }
-
-    return uploadedUrls;
   };
 
   const handleCreateUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -1210,7 +1315,6 @@ export default function AdminPage() {
 
         {activeTab === 'feed_manager' && (
           <div className="space-y-6">
-            {/* Seletor rápido de Álbum / Post para editar */}
             <div className="bg-neutral-900 border border-neutral-800 rounded-2xl p-4 space-y-3">
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                 <div className="flex-1">
@@ -1617,6 +1721,217 @@ export default function AdminPage() {
           </div>
         )}
 
+        {activeTab === 'layout' && (
+          <div className="space-y-6">
+            <form
+              onSubmit={handleSaveSiteAndVipSettings}
+              className="bg-neutral-900 border border-neutral-800 rounded-3xl p-6 space-y-5"
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h2 className="text-base font-black text-pink-400">
+                  🎨 Identidade, Avatar, Stories & Demos
+                </h2>
+                <button
+                  type="button"
+                  onClick={fetchTokenAndSiteConfig}
+                  className="text-xs text-neutral-300 hover:text-white bg-neutral-950 border border-neutral-800 px-3 py-1.5 rounded-xl font-bold"
+                >
+                  ↻ Recarregar
+                </button>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div>
+                  <label className="block text-xs font-bold text-neutral-300 mb-1">
+                    Nome do Site (Topo)
+                  </label>
+                  <input
+                    type="text"
+                    value={siteSettings.brand_name}
+                    onChange={(e) =>
+                      setSiteSettings((prev) => ({ ...prev, brand_name: e.target.value }))
+                    }
+                    className="w-full bg-neutral-950 border border-neutral-800 rounded-xl px-3.5 py-2 text-xs text-white"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-xs font-bold text-neutral-300 mb-1">
+                    Nome do Criador no Feed
+                  </label>
+                  <input
+                    type="text"
+                    value={siteSettings.creator_handle}
+                    onChange={(e) =>
+                      setSiteSettings((prev) => ({ ...prev, creator_handle: e.target.value }))
+                    }
+                    className="w-full bg-neutral-950 border border-neutral-800 rounded-xl px-3.5 py-2 text-xs text-white"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-xs font-bold text-neutral-300 mb-1">
+                  Bio / Subtítulo Padrão do Feed
+                </label>
+                <input
+                  type="text"
+                  value={siteSettings.bio_text}
+                  onChange={(e) =>
+                    setSiteSettings((prev) => ({ ...prev, bio_text: e.target.value }))
+                  }
+                  className="w-full bg-neutral-950 border border-neutral-800 rounded-xl px-3.5 py-2 text-xs text-white"
+                />
+              </div>
+
+              {/* Avatar do Criador */}
+              <div className="bg-neutral-950 border border-neutral-800 rounded-2xl p-4 space-y-3">
+                <label className="block text-xs font-black text-white">
+                  🖼️ Foto de Avatar do Criador no Feed
+                </label>
+                <div className="flex flex-wrap items-center gap-4">
+                  <img
+                    src={siteSettings.avatar_url || DEFAULT_SITE_SETTINGS.avatar_url}
+                    alt="Prévia Avatar"
+                    className="w-16 h-16 rounded-full object-cover border-2 border-pink-500/50 shrink-0"
+                  />
+                  <div className="flex-1 min-w-[220px] space-y-2">
+                    <input
+                      type="text"
+                      placeholder="URL da foto de avatar ou envie do dispositivo..."
+                      value={siteSettings.avatar_url}
+                      onChange={(e) =>
+                        setSiteSettings((prev) => ({ ...prev, avatar_url: e.target.value }))
+                      }
+                      className="w-full bg-neutral-900 border border-neutral-800 rounded-xl px-3 py-2 text-xs text-white"
+                    />
+                    <label className="inline-flex items-center gap-2 text-xs bg-pink-600 hover:bg-pink-500 text-white font-bold px-3 py-1.5 rounded-xl cursor-pointer">
+                      <span>📤 Enviar Avatar do PC/Celular</span>
+                      <input
+                        type="file"
+                        accept="image/*"
+                        onChange={handleAvatarUpload}
+                        disabled={uploading}
+                        className="hidden"
+                      />
+                    </label>
+                  </div>
+                </div>
+              </div>
+
+              {/* Stories / Destaques */}
+              <div className="bg-neutral-950 border border-neutral-800 rounded-2xl p-4 space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <label className="flex items-center gap-2 text-xs font-black text-white cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={siteSettings.show_stories}
+                      onChange={(e) =>
+                        setSiteSettings((prev) => ({ ...prev, show_stories: e.target.checked }))
+                      }
+                      className="accent-pink-500"
+                    />
+                    Exibir barra de Stories / Destaques no topo do Feed
+                  </label>
+
+                  <button
+                    type="button"
+                    onClick={handleAddStory}
+                    className="text-xs bg-neutral-800 hover:bg-neutral-700 text-white font-bold px-3 py-1.5 rounded-xl"
+                  >
+                    + Adicionar Destaque
+                  </button>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  {(siteSettings.stories_json || DEFAULT_STORIES).map((story, idx) => (
+                    <div
+                      key={story.id || idx}
+                      className="bg-neutral-900 border border-neutral-800 rounded-2xl p-3 flex items-center gap-3"
+                    >
+                      <img
+                        src={story.image}
+                        alt={story.label}
+                        className="w-12 h-12 rounded-full object-cover shrink-0 border border-pink-500/40"
+                      />
+                      <div className="flex-1 min-w-0 space-y-1.5">
+                        <input
+                          type="text"
+                          value={story.label}
+                          onChange={(e) =>
+                            setSiteSettings((prev) => {
+                              const next = [...prev.stories_json];
+                              next[idx] = { ...next[idx], label: e.target.value };
+                              return { ...prev, stories_json: next };
+                            })
+                          }
+                          className="w-full bg-neutral-950 border border-neutral-800 rounded-lg px-2.5 py-1 text-xs font-bold text-white"
+                        />
+                        <div className="flex items-center justify-between gap-2">
+                          <label className="text-[11px] text-pink-400 hover:text-pink-300 font-bold cursor-pointer">
+                            Trocar foto
+                            <input
+                              type="file"
+                              accept="image/*"
+                              onChange={(e) => handleStoryImageUpload(idx, e)}
+                              className="hidden"
+                            />
+                          </label>
+                          <button
+                            type="button"
+                            onClick={() => handleRemoveStory(idx)}
+                            className="text-[11px] text-red-400 hover:text-red-300 font-bold"
+                          >
+                            Remover
+                          </button>
+                        </div>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+
+              {/* Controle de Fotos Demo */}
+              <div className="bg-neutral-950 border border-neutral-800 rounded-2xl p-4 flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <label className="flex items-center gap-2 text-xs font-black text-yellow-400 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={siteSettings.show_demo_posts}
+                      onChange={(e) =>
+                        setSiteSettings((prev) => ({ ...prev, show_demo_posts: e.target.checked }))
+                      }
+                      className="accent-yellow-500"
+                    />
+                    Exibir fotos de demonstração (demo) quando o banco estiver vazio
+                  </label>
+                  <p className="text-[11px] text-neutral-400 mt-1">
+                    Deixe desmarcado para que apenas suas publicações reais apareçam no feed.
+                  </p>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => setActiveTab('feed_manager')}
+                  className="text-xs bg-neutral-800 hover:bg-neutral-700 text-white font-bold px-3.5 py-2 rounded-xl"
+                >
+                  Gerenciar / Apagar Posts Reais →
+                </button>
+              </div>
+
+              <div className="flex justify-end">
+                <button
+                  type="submit"
+                  disabled={savingSiteSettings || uploading}
+                  className="px-5 py-2.5 bg-gradient-to-r from-pink-600 to-purple-600 rounded-xl text-xs font-black hover:opacity-90 transition disabled:opacity-50"
+                >
+                  {savingSiteSettings ? 'Salvando...' : 'Salvar Layout & Visual'}
+                </button>
+              </div>
+            </form>
+          </div>
+        )}
+
         {activeTab === 'tokens' && (
           <div className="space-y-6">
             <div className="flex items-center justify-between bg-neutral-900 border border-neutral-800 rounded-2xl p-3.5">
@@ -1638,7 +1953,6 @@ export default function AdminPage() {
               </div>
             ) : (
               <>
-                {/* Área VIP & Identidade do Site */}
                 <form
                   onSubmit={handleSaveSiteAndVipSettings}
                   className="bg-neutral-900 border border-neutral-800 rounded-3xl p-6 space-y-4"
@@ -1786,7 +2100,6 @@ export default function AdminPage() {
                   </div>
                 </form>
 
-                {/* Regras de Tokens & Popup */}
                 <form
                   onSubmit={handleSaveTokenSettings}
                   className="bg-neutral-900 border border-neutral-800 rounded-3xl p-6 space-y-4"
@@ -1933,7 +2246,6 @@ export default function AdminPage() {
                   </div>
                 </form>
 
-                {/* Pacotes de Tokens */}
                 <div className="bg-neutral-900 border border-neutral-800 rounded-3xl p-6 space-y-5">
                   <h2 className="text-base font-black text-pink-400">
                     📦 Pacotes de Tokens no Popup
@@ -2163,7 +2475,6 @@ export default function AdminPage() {
                   </div>
                 </div>
 
-                {/* Prévia ao vivo do Popup de Compra + Resumo VIP */}
                 <div className="bg-neutral-900 border border-neutral-800 rounded-3xl p-6 space-y-4">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div>
@@ -2270,6 +2581,7 @@ export default function AdminPage() {
 
         {activeTab !== 'posts' &&
           activeTab !== 'feed_manager' &&
+          activeTab !== 'layout' &&
           activeTab !== 'tokens' && (
             <div className="bg-neutral-900/80 border border-neutral-800 rounded-3xl p-6 text-xs text-neutral-300">
               Módulo <strong className="text-white">{currentItem.label}</strong> pronto para entrar na
