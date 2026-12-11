@@ -1,17 +1,34 @@
 import { NextResponse } from 'next/server';
 
-export const dynamic = 'force-dynamic';
+const DEFAULT_NOTIFY_EMAIL = 'diegopixcaixa01@gmail.com';
+
+function getAsaasBaseUrl() {
+  const envUrl = process.env.ASAAS_API_URL?.trim();
+  if (envUrl) return envUrl.replace(/\/+$/, '');
+  const key = process.env.ASAAS_API_KEY || '';
+  return key.includes('_hmlg_')
+    ? 'https://api-sandbox.asaas.com/v3'
+    : 'https://api.asaas.com/v3';
+}
 
 export async function POST(req: Request) {
   try {
-    const { title, value, type, tokensAmount, userId, userEmail } = await req.json();
+    const body = await req.json();
+    const title = String(body?.title || 'Assinatura / Recarga Pix');
+    const numericValue = Number(body?.value);
+    const type = body?.type === 'vip' ? 'vip' : 'tokens';
+    const tokensAmount = Math.max(0, Math.floor(Number(body?.tokensAmount) || 0));
+    const userId = body?.userId ? String(body.userId) : null;
+    const userEmail = String(body?.userEmail || DEFAULT_NOTIFY_EMAIL).trim() || DEFAULT_NOTIFY_EMAIL;
 
-    const apiKey = process.env.ASAAS_API_KEY;
-    const isSandbox = process.env.ASAAS_ENV === 'sandbox';
-    const baseUrl = isSandbox
-      ? 'https://sandbox.asaas.com/api/v3'
-      : 'https://api.asaas.com/v3';
+    if (!Number.isFinite(numericValue) || numericValue <= 0) {
+      return NextResponse.json(
+        { error: 'Valor da cobrança inválido.' },
+        { status: 400 }
+      );
+    }
 
+    const apiKey = process.env.ASAAS_API_KEY?.trim();
     if (!apiKey) {
       return NextResponse.json(
         { error: 'ASAAS_API_KEY não configurada nas variáveis de ambiente da Vercel.' },
@@ -19,95 +36,115 @@ export async function POST(req: Request) {
       );
     }
 
-    const numericValue = Number(value);
-    if (!numericValue || numericValue <= 0) {
-      return NextResponse.json({ error: 'Valor da cobrança inválido.' }, { status: 400 });
+    const baseUrl = getAsaasBaseUrl();
+    const headers: Record<string, string> = {
+      access_token: apiKey,
+      'Content-Type': 'application/json'
+    };
+
+    // Busca ou cria cliente no Asaas usando o e-mail informado
+    let customerId: string | null = null;
+    const searchRes = await fetch(
+      `${baseUrl}/customers?email=${encodeURIComponent(userEmail)}`,
+      { method: 'GET', headers, cache: 'no-store' }
+    );
+
+    if (searchRes.ok) {
+      const searchData = await searchRes.json();
+      if (Array.isArray(searchData?.data) && searchData.data.length > 0) {
+        customerId = searchData.data[0].id;
+      }
     }
 
-    // 1. Busca ou cria cliente no Asaas
-    const emailToUse = userEmail || 'cliente@didifotos.vip';
-    let customerId: string | null = null;
-
-    const searchRes = await fetch(
-      `${baseUrl}/customers?email=${encodeURIComponent(emailToUse)}`,
-      {
-        headers: { access_token: apiKey }
-      }
-    );
-    const searchData = await searchRes.json();
-
-    if (searchData?.data?.length > 0) {
-      customerId = searchData.data[0].id;
-    } else {
-      const createCustomerRes = await fetch(`${baseUrl}/customers`, {
+    if (!customerId) {
+      const customerName = userEmail.split('@')[0] || 'Membro Didifotos';
+      const createCustRes = await fetch(`${baseUrl}/customers`, {
         method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          access_token: apiKey
-        },
+        headers,
         body: JSON.stringify({
-          name: emailToUse.split('@')[0] || 'Membro VIP',
-          email: emailToUse,
-          cpfCnpj: '24971563792'
+          name: customerName,
+          email: userEmail,
+          notificationDisabled: false
         })
       });
-      const createdCustomer = await createCustomerRes.json();
-      if (!createCustomerRes.ok || !createdCustomer.id) {
+
+      const custData = await createCustRes.json();
+      if (!createCustRes.ok || !custData?.id) {
         return NextResponse.json(
-          { error: createdCustomer?.errors?.[0]?.description || 'Erro ao criar cliente no Asaas.' },
+          {
+            error:
+              custData?.errors?.[0]?.description ||
+              'Não foi possível criar/localizar o cliente no Asaas.'
+          },
           { status: 400 }
         );
       }
-      customerId = createdCustomer.id;
+      customerId = custData.id;
     }
 
-    // 2. Cria cobrança Pix no Asaas (vencimento para amanhã)
-    const dueDate = new Date(Date.now() + 86400000).toISOString().split('T')[0];
+    const dueDate = new Date(Date.now() + 24 * 60 * 60 * 1000)
+      .toISOString()
+      .slice(0, 10);
 
-    const paymentRes = await fetch(`${baseUrl}/payments`, {
+    const externalReference = JSON.stringify({
+      type,
+      tokensAmount,
+      userId,
+      userEmail,
+      title
+    });
+
+    const chargeRes = await fetch(`${baseUrl}/payments`, {
       method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        access_token: apiKey
-      },
+      headers,
       body: JSON.stringify({
         customer: customerId,
         billingType: 'PIX',
-        value: numericValue,
+        value: Number(numericValue.toFixed(2)),
         dueDate,
-        description: title || 'Assinatura / Tokens DidiFotos VIP',
-        externalReference: JSON.stringify({
-          userId: userId || null,
-          type: type || 'vip',
-          tokensAmount: tokensAmount || 0
-        })
+        description: title,
+        externalReference
       })
     });
 
-    const paymentData = await paymentRes.json();
-    if (!paymentRes.ok || !paymentData.id) {
+    const chargeData = await chargeRes.json();
+    if (!chargeRes.ok || !chargeData?.id) {
       return NextResponse.json(
-        { error: paymentData?.errors?.[0]?.description || 'Erro ao gerar cobrança Pix no Asaas.' },
+        {
+          error:
+            chargeData?.errors?.[0]?.description ||
+            'Não foi possível gerar a cobrança Pix no Asaas.'
+        },
         { status: 400 }
       );
     }
 
-    // 3. Busca QR Code e código Pix Copia e Cola
-    const qrRes = await fetch(`${baseUrl}/payments/${paymentData.id}/pixQrCode`, {
-      headers: { access_token: apiKey }
+    let encodedImage: string | undefined;
+    let payload: string | undefined;
+
+    const qrRes = await fetch(`${baseUrl}/payments/${chargeData.id}/pixQrCode`, {
+      method: 'GET',
+      headers,
+      cache: 'no-store'
     });
-    const qrData = await qrRes.json();
+
+    if (qrRes.ok) {
+      const qrData = await qrRes.json();
+      encodedImage = qrData?.encodedImage;
+      payload = qrData?.payload;
+    }
 
     return NextResponse.json({
-      paymentId: paymentData.id,
-      encodedImage: qrData?.encodedImage || null,
-      payload: qrData?.payload || null,
-      invoiceUrl: paymentData?.invoiceUrl || null
+      id: chargeData.id,
+      status: chargeData.status,
+      invoiceUrl: chargeData.invoiceUrl,
+      encodedImage,
+      payload
     });
-  } catch (error) {
-    console.error('Erro na rota /api/create-pix:', error);
+  } catch (err: any) {
+    console.error('Erro em /api/create-pix:', err);
     return NextResponse.json(
-      { error: 'Falha interna ao comunicar com o servidor de pagamento.' },
+      { error: err?.message || 'Erro interno ao gerar cobrança Pix.' },
       { status: 500 }
     );
   }
