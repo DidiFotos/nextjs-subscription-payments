@@ -57,6 +57,50 @@ interface MemberProfileRecord {
   updated_at?: string | null;
 }
 
+interface GiftRecord {
+  id: string;
+  name: string;
+  icon: string;
+  token_cost: number;
+  active: boolean;
+}
+
+interface GiftOrderRecord {
+  id: string;
+  gift_name: string;
+  gift_icon: string;
+  tokens_spent: number;
+  sender_name: string;
+  sender_email?: string | null;
+  created_at?: string;
+}
+
+interface LiveSettingsRecord {
+  id: number;
+  is_live: boolean;
+  title: string;
+  stream_url: string;
+  vip_only: boolean;
+}
+
+interface NotificationSettingsRecord {
+  id: number;
+  notify_email: string;
+  sender_name: string;
+  notify_vip_purchase: boolean;
+  notify_token_purchase: boolean;
+  notify_gifts: boolean;
+}
+
+interface NotificationLogRecord {
+  id: string;
+  event_type: string;
+  recipient_email: string;
+  subject: string;
+  delivery_status: string;
+  created_at?: string;
+}
+
 interface StoryItemRecord {
   id: string;
   label: string;
@@ -99,6 +143,8 @@ interface TokenPackageRecord {
   active: boolean;
   sort_order: number;
 }
+
+const DEFAULT_NOTIFY_EMAIL = 'diegopixcaixa01@gmail.com';
 
 const MENU_ITEMS: { id: AdminTab; label: string; icon: string; desc: string }[] = [
   { id: 'overview', label: 'Estatísticas & Online', icon: '📊', desc: 'Membros online, entradas e métricas' },
@@ -211,7 +257,6 @@ export default function AdminPage() {
   const [editingPackage, setEditingPackage] = useState<TokenPackageRecord | null>(null);
   const [previewTokensQty, setPreviewTokensQty] = useState<number>(10);
 
-  // Membros, Bloqueio & Estatísticas
   const [members, setMembers] = useState<MemberProfileRecord[]>([]);
   const [loadingMembers, setLoadingMembers] = useState(false);
   const [memberSearch, setMemberSearch] = useState('');
@@ -219,6 +264,45 @@ export default function AdminPage() {
   const [tokenAdjustMap, setTokenAdjustMap] = useState<Record<string, number>>({});
   const [likesTotalCount, setLikesTotalCount] = useState<number>(0);
   const [commentsTotalCount, setCommentsTotalCount] = useState<number>(0);
+
+  // Live
+  const [liveSettings, setLiveSettings] = useState<LiveSettingsRecord>({
+    id: 1,
+    is_live: false,
+    title: 'Live Exclusiva com Membros',
+    stream_url: '',
+    vip_only: false
+  });
+  const [savingLive, setSavingLive] = useState(false);
+
+  // Presentes & Pix
+  const [gifts, setGifts] = useState<GiftRecord[]>([]);
+  const [giftOrders, setGiftOrders] = useState<GiftOrderRecord[]>([]);
+  const [giftName, setGiftName] = useState('');
+  const [giftIcon, setGiftIcon] = useState('🎁');
+  const [giftCost, setGiftCost] = useState('15');
+  const [savingGift, setSavingGift] = useState(false);
+  const [pixTestTitle, setPixTestTitle] = useState('Recarga Teste Pix');
+  const [pixTestValue, setPixTestValue] = useState('19.90');
+  const [generatingPixTest, setGeneratingPixTest] = useState(false);
+  const [pixTestResult, setPixTestResult] = useState<{
+    payload?: string;
+    invoiceUrl?: string;
+    encodedImage?: string;
+  } | null>(null);
+
+  // E-mail & Pagamentos
+  const [notifSettings, setNotifSettings] = useState<NotificationSettingsRecord>({
+    id: 1,
+    notify_email: DEFAULT_NOTIFY_EMAIL,
+    sender_name: 'Didifotos VIP',
+    notify_vip_purchase: true,
+    notify_token_purchase: true,
+    notify_gifts: true
+  });
+  const [notifLogs, setNotifLogs] = useState<NotificationLogRecord[]>([]);
+  const [savingNotif, setSavingNotif] = useState(false);
+  const [sendingTestEmail, setSendingTestEmail] = useState(false);
 
   const ADMIN_PIN = process.env.NEXT_PUBLIC_ADMIN_PIN || '1234';
 
@@ -292,6 +376,74 @@ export default function AdminPage() {
       if (Array.isArray(commentsRows)) setCommentsTotalCount(commentsRows.length);
     } finally {
       setLoadingMembers(false);
+    }
+  };
+
+  const fetchLiveData = async () => {
+    if (!supabase) return;
+    try {
+      const { data } = await supabase.from('live_settings').select('*').eq('id', 1).maybeSingle();
+      if (data) {
+        setLiveSettings({
+          id: 1,
+          is_live: Boolean(data.is_live),
+          title: data.title || 'Live Exclusiva com Membros',
+          stream_url: data.stream_url || '',
+          vip_only: Boolean(data.vip_only)
+        });
+      }
+    } catch {
+      // Ignora
+    }
+  };
+
+  const fetchGiftsAndOrders = async () => {
+    if (!supabase) return;
+    try {
+      const { data: giftRows } = await supabase
+        .from('gifts')
+        .select('*')
+        .order('token_cost', { ascending: true });
+      if (Array.isArray(giftRows)) setGifts(giftRows);
+
+      const { data: orderRows } = await supabase
+        .from('gift_orders')
+        .select('*')
+        .order('created_at', { ascending: false })
+        .limit(20);
+      if (Array.isArray(orderRows)) setGiftOrders(orderRows);
+    } catch {
+      // Ignora
+    }
+  };
+
+  const fetchNotificationsData = async () => {
+    if (!supabase) return;
+    try {
+      const { data } = await supabase
+        .from('notification_settings')
+        .select('*')
+        .eq('id', 1)
+        .maybeSingle();
+      if (data) {
+        setNotifSettings({
+          id: 1,
+          notify_email: data.notify_email || DEFAULT_NOTIFY_EMAIL,
+          sender_name: data.sender_name || 'Didifotos VIP',
+          notify_vip_purchase: Boolean(data.notify_vip_purchase ?? true),
+          notify_token_purchase: Boolean(data.notify_token_purchase ?? true),
+          notify_gifts: Boolean(data.notify_gifts ?? true)
+        });
+      }
+
+      const { data: logs } = await supabase
+        .from('payment_notifications')
+        .select('*')
+        .order('created_at', { ascending: false })
+        .limit(15);
+      if (Array.isArray(logs)) setNotifLogs(logs);
+    } catch {
+      // Ignora
     }
   };
 
@@ -393,7 +545,185 @@ export default function AdminPage() {
     if (activeTab === 'members' || activeTab === 'overview') {
       fetchMembersAndStats();
     }
+    if (activeTab === 'live') {
+      fetchLiveData();
+    }
+    if (activeTab === 'gifts') {
+      fetchGiftsAndOrders();
+    }
+    if (activeTab === 'notifications') {
+      fetchNotificationsData();
+    }
   }, [isUnlocked, activeTab]);
+
+  const handleSaveLiveSettings = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!supabase) return;
+    setSavingLive(true);
+    setFeedback('');
+    setErrorMsg('');
+    try {
+      const payload = {
+        id: 1,
+        is_live: Boolean(liveSettings.is_live),
+        title: liveSettings.title.trim() || 'Live Exclusiva com Membros',
+        stream_url: liveSettings.stream_url.trim(),
+        vip_only: Boolean(liveSettings.vip_only),
+        updated_at: new Date().toISOString()
+      };
+      const { error } = await supabase.from('live_settings').upsert(payload, { onConflict: 'id' });
+      if (error) {
+        setErrorMsg(`Erro ao salvar transmissão: ${error.message}`);
+        return;
+      }
+      setLiveSettings(payload);
+      setFeedback('Configurações de transmissão (Live) salvas!');
+    } finally {
+      setSavingLive(false);
+    }
+  };
+
+  const handleAddGift = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!supabase) return;
+    setSavingGift(true);
+    setFeedback('');
+    setErrorMsg('');
+    try {
+      const cost = Math.max(1, Math.floor(Number(giftCost) || 10));
+      const { error } = await supabase.from('gifts').insert([
+        {
+          name: giftName.trim() || 'Mimo Especial',
+          icon: giftIcon.trim() || '🎁',
+          token_cost: cost,
+          active: true
+        }
+      ]);
+      if (error) {
+        setErrorMsg(`Erro ao criar presente: ${error.message}`);
+        return;
+      }
+      setGiftName('');
+      setGiftIcon('🎁');
+      setGiftCost('15');
+      setFeedback('Presente adicionado ao catálogo!');
+      await fetchGiftsAndOrders();
+    } finally {
+      setSavingGift(false);
+    }
+  };
+
+  const handleToggleGiftActive = async (gift: GiftRecord) => {
+    if (!supabase) return;
+    const nextActive = !gift.active;
+    const { error } = await supabase.from('gifts').update({ active: nextActive }).eq('id', gift.id);
+    if (!error) {
+      setGifts((prev) => prev.map((g) => (g.id === gift.id ? { ...g, active: nextActive } : g)));
+    }
+  };
+
+  const handleDeleteGift = async (giftId: string) => {
+    if (!supabase) return;
+    const { error } = await supabase.from('gifts').delete().eq('id', giftId);
+    if (!error) {
+      setGifts((prev) => prev.filter((g) => g.id !== giftId));
+      setFeedback('Presente removido.');
+    }
+  };
+
+  const handleGeneratePixTest = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setGeneratingPixTest(true);
+    setErrorMsg('');
+    setPixTestResult(null);
+    try {
+      const numericValue = Math.max(1, Number(String(pixTestValue).replace(',', '.')) || 19.9);
+      const res = await fetch('/api/create-pix', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          title: pixTestTitle.trim() || 'Recarga Pix Asaas',
+          value: numericValue,
+          type: 'tokens',
+          tokensAmount: 20,
+          userEmail: notifSettings.notify_email || DEFAULT_NOTIFY_EMAIL
+        })
+      });
+      const data = await res.json();
+      if (data.encodedImage || data.payload || data.invoiceUrl) {
+        setPixTestResult({
+          payload: data.payload,
+          invoiceUrl: data.invoiceUrl,
+          encodedImage: data.encodedImage
+        });
+        setFeedback('Cobrança Pix gerada via /api/create-pix!');
+      } else {
+        setErrorMsg(data.error || 'Falha ao gerar Pix no Asaas. Confira as variáveis de ambiente.');
+      }
+    } catch (err: any) {
+      setErrorMsg(`Erro ao chamar /api/create-pix: ${err?.message || 'falha de rede'}`);
+    } finally {
+      setGeneratingPixTest(false);
+    }
+  };
+
+  const handleSaveNotifSettings = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!supabase) return;
+    setSavingNotif(true);
+    setFeedback('');
+    setErrorMsg('');
+    try {
+      const payload = {
+        id: 1,
+        notify_email: notifSettings.notify_email.trim() || DEFAULT_NOTIFY_EMAIL,
+        sender_name: notifSettings.sender_name.trim() || 'Didifotos VIP',
+        notify_vip_purchase: Boolean(notifSettings.notify_vip_purchase),
+        notify_token_purchase: Boolean(notifSettings.notify_token_purchase),
+        notify_gifts: Boolean(notifSettings.notify_gifts),
+        updated_at: new Date().toISOString()
+      };
+      const { error } = await supabase
+        .from('notification_settings')
+        .upsert(payload, { onConflict: 'id' });
+      if (error) {
+        setErrorMsg(`Erro ao salvar preferências de e-mail: ${error.message}`);
+        return;
+      }
+      setNotifSettings(payload);
+      setFeedback('Preferências de e-mail e pagamentos salvas!');
+    } finally {
+      setSavingNotif(false);
+    }
+  };
+
+  const handleSendTestEmail = async () => {
+    setSendingTestEmail(true);
+    setFeedback('');
+    setErrorMsg('');
+    try {
+      const res = await fetch('/api/notifications/email', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          eventType: 'admin_test',
+          subject: 'Teste de Notificação — Didifotos VIP',
+          details: `E-mail configurado para receber avisos: ${notifSettings.notify_email || DEFAULT_NOTIFY_EMAIL}`
+        })
+      });
+      const data = await res.json();
+      if (data.ok) {
+        setFeedback(
+          `Notificação registrada para ${data.recipientEmail} (status: ${data.deliveryStatus}).`
+        );
+        await fetchNotificationsData();
+      } else {
+        setErrorMsg(data.error || 'Erro ao enviar teste de e-mail.');
+      }
+    } finally {
+      setSendingTestEmail(false);
+    }
+  };
 
   const handleToggleMemberRole = async (member: MemberProfileRecord) => {
     if (!supabase) return;
@@ -439,7 +769,8 @@ export default function AdminPage() {
     if (!supabase) return;
     setErrorMsg('');
     setFeedback('');
-    const rawVal = customValue !== undefined ? customValue : tokenAdjustMap[member.id] ?? member.tokens_balance;
+    const rawVal =
+      customValue !== undefined ? customValue : tokenAdjustMap[member.id] ?? member.tokens_balance;
     const nextTokens = Math.max(0, Math.floor(Number(rawVal) || 0));
 
     const { error } = await supabase
@@ -1261,6 +1592,404 @@ export default function AdminPage() {
         {errorMsg && (
           <div className="mb-4 text-xs font-semibold text-red-400 bg-red-500/10 border border-red-500/30 rounded-2xl p-3.5">
             {errorMsg}
+          </div>
+        )}
+
+        {activeTab === 'live' && (
+          <form
+            onSubmit={handleSaveLiveSettings}
+            className="bg-neutral-900 border border-neutral-800 rounded-3xl p-6 space-y-4"
+          >
+            <h2 className="text-base font-black text-red-400">📡 Controle da Transmissão ao Vivo</h2>
+
+            <div className="flex flex-wrap gap-6 text-xs font-bold">
+              <label className="flex items-center gap-2 text-green-400 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={liveSettings.is_live}
+                  onChange={(e) =>
+                    setLiveSettings((prev) => ({ ...prev, is_live: e.target.checked }))
+                  }
+                  className="accent-green-500"
+                />
+                Transmissão AO VIVO ativada no Feed
+              </label>
+
+              <label className="flex items-center gap-2 text-pink-400 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={liveSettings.vip_only}
+                  onChange={(e) =>
+                    setLiveSettings((prev) => ({ ...prev, vip_only: e.target.checked }))
+                  }
+                  className="accent-pink-500"
+                />
+                Live exclusiva para membros VIP
+              </label>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <div>
+                <label className="block text-xs font-bold text-neutral-300 mb-1">
+                  Título da Live
+                </label>
+                <input
+                  type="text"
+                  value={liveSettings.title}
+                  onChange={(e) =>
+                    setLiveSettings((prev) => ({ ...prev, title: e.target.value }))
+                  }
+                  className="w-full bg-neutral-950 border border-neutral-800 rounded-xl px-3.5 py-2.5 text-xs text-white"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-bold text-neutral-300 mb-1">
+                  Link da Transmissão / Sala / Embed
+                </label>
+                <input
+                  type="text"
+                  placeholder="https://..."
+                  value={liveSettings.stream_url}
+                  onChange={(e) =>
+                    setLiveSettings((prev) => ({ ...prev, stream_url: e.target.value }))
+                  }
+                  className="w-full bg-neutral-950 border border-neutral-800 rounded-xl px-3.5 py-2.5 text-xs text-white"
+                />
+              </div>
+            </div>
+
+            <div className="flex justify-end">
+              <button
+                type="submit"
+                disabled={savingLive}
+                className="px-5 py-2.5 bg-gradient-to-r from-pink-600 to-purple-600 rounded-xl text-xs font-black hover:opacity-90 transition disabled:opacity-50"
+              >
+                {savingLive ? 'Salvando...' : 'Salvar Transmissão'}
+              </button>
+            </div>
+          </form>
+        )}
+
+        {activeTab === 'gifts' && (
+          <div className="space-y-6">
+            <form
+              onSubmit={handleAddGift}
+              className="bg-neutral-900 border border-neutral-800 rounded-3xl p-6 space-y-4"
+            >
+              <h2 className="text-base font-black text-yellow-400">🎁 Novo Presente / Mimo</h2>
+
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                <div>
+                  <label className="block text-xs font-bold text-neutral-300 mb-1">
+                    Nome do Presente
+                  </label>
+                  <input
+                    type="text"
+                    placeholder="Ex: Urso VIP"
+                    value={giftName}
+                    onChange={(e) => setGiftName(e.target.value)}
+                    className="w-full bg-neutral-950 border border-neutral-800 rounded-xl px-3.5 py-2 text-xs text-white"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-bold text-neutral-300 mb-1">
+                    Ícone / Emoji
+                  </label>
+                  <input
+                    type="text"
+                    value={giftIcon}
+                    onChange={(e) => setGiftIcon(e.target.value)}
+                    className="w-full bg-neutral-950 border border-neutral-800 rounded-xl px-3.5 py-2 text-xs text-white"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-bold text-yellow-400 mb-1">
+                    Custo em Tokens
+                  </label>
+                  <input
+                    type="number"
+                    min="1"
+                    value={giftCost}
+                    onChange={(e) => setGiftCost(e.target.value)}
+                    className="w-full bg-neutral-950 border border-neutral-800 rounded-xl px-3.5 py-2 text-xs text-white"
+                  />
+                </div>
+              </div>
+
+              <div className="flex justify-end">
+                <button
+                  type="submit"
+                  disabled={savingGift}
+                  className="px-5 py-2.5 bg-gradient-to-r from-yellow-500 to-amber-600 text-black rounded-xl text-xs font-black"
+                >
+                  {savingGift ? 'Salvando...' : '+ Adicionar Presente'}
+                </button>
+              </div>
+            </form>
+
+            <div className="bg-neutral-900 border border-neutral-800 rounded-3xl p-6 space-y-3">
+              <h3 className="text-sm font-black text-white">Catálogo Ativo de Presentes</h3>
+              {gifts.map((gift) => (
+                <div
+                  key={gift.id}
+                  className="flex flex-wrap items-center justify-between gap-3 bg-neutral-950 border border-neutral-800 rounded-2xl p-3.5"
+                >
+                  <div className="flex items-center gap-2.5 text-xs font-bold">
+                    <span className="text-lg">{gift.icon}</span>
+                    <span className="text-white">{gift.name}</span>
+                    <span className="text-yellow-400">{gift.token_cost} tokens</span>
+                    <span
+                      className={`text-[10px] px-2 py-0.5 rounded-full ${
+                        gift.active
+                          ? 'bg-green-500/15 text-green-300'
+                          : 'bg-neutral-800 text-neutral-400'
+                      }`}
+                    >
+                      {gift.active ? 'ATIVO' : 'PAUSADO'}
+                    </span>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => handleToggleGiftActive(gift)}
+                      className="px-3 py-1.5 bg-neutral-800 hover:bg-neutral-700 rounded-xl text-xs font-bold"
+                    >
+                      {gift.active ? 'Pausar' : 'Ativar'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleDeleteGift(gift.id)}
+                      className="px-3 py-1.5 bg-red-500/15 hover:bg-red-500/25 text-red-400 rounded-xl text-xs font-bold"
+                    >
+                      Excluir
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
+
+            <form
+              onSubmit={handleGeneratePixTest}
+              className="bg-neutral-900 border border-neutral-800 rounded-3xl p-6 space-y-4"
+            >
+              <h3 className="text-sm font-black text-green-400">
+                ⚡ Gerador Rápido Pix Asaas (Teste / Cobrança)
+              </h3>
+              <p className="text-xs text-neutral-400">
+                E-mail de referência configurado:{' '}
+                <strong className="text-white">
+                  {notifSettings.notify_email || DEFAULT_NOTIFY_EMAIL}
+                </strong>
+              </p>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div>
+                  <label className="block text-xs font-bold text-neutral-300 mb-1">
+                    Descrição da Cobrança
+                  </label>
+                  <input
+                    type="text"
+                    value={pixTestTitle}
+                    onChange={(e) => setPixTestTitle(e.target.value)}
+                    className="w-full bg-neutral-950 border border-neutral-800 rounded-xl px-3.5 py-2 text-xs text-white"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-bold text-green-400 mb-1">
+                    Valor (R$)
+                  </label>
+                  <input
+                    type="text"
+                    value={pixTestValue}
+                    onChange={(e) => setPixTestValue(e.target.value)}
+                    className="w-full bg-neutral-950 border border-neutral-800 rounded-xl px-3.5 py-2 text-xs text-white"
+                  />
+                </div>
+              </div>
+              <button
+                type="submit"
+                disabled={generatingPixTest}
+                className="px-4 py-2.5 bg-green-600 hover:bg-green-500 rounded-xl text-xs font-black"
+              >
+                {generatingPixTest ? 'Gerando Pix...' : 'Gerar Cobrança Pix Asaas'}
+              </button>
+
+              {pixTestResult && (
+                <div className="bg-neutral-950 border border-green-500/30 rounded-2xl p-4 space-y-2 text-xs">
+                  {pixTestResult.invoiceUrl && (
+                    <a
+                      href={pixTestResult.invoiceUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="text-green-400 underline font-bold block"
+                    >
+                      Abrir fatura no Asaas ↗
+                    </a>
+                  )}
+                  {pixTestResult.payload && (
+                    <input
+                      type="text"
+                      readOnly
+                      value={pixTestResult.payload}
+                      className="w-full bg-neutral-900 border border-neutral-800 rounded-xl p-2 text-[11px] text-neutral-300"
+                    />
+                  )}
+                </div>
+              )}
+            </form>
+
+            <div className="bg-neutral-900 border border-neutral-800 rounded-3xl p-6 space-y-3">
+              <h3 className="text-sm font-black text-white">
+                Histórico Recente de Mimos ({giftOrders.length})
+              </h3>
+              {giftOrders.length === 0 ? (
+                <p className="text-xs text-neutral-400">Nenhum presente enviado ainda.</p>
+              ) : (
+                giftOrders.map((ord) => (
+                  <div
+                    key={ord.id}
+                    className="flex flex-wrap items-center justify-between gap-2 bg-neutral-950 border border-neutral-800 rounded-2xl p-3 text-xs"
+                  >
+                    <span>
+                      {ord.gift_icon} <strong>{ord.gift_name}</strong> enviado por{' '}
+                      <span className="text-pink-400">{ord.sender_name}</span>
+                    </span>
+                    <span className="text-yellow-400 font-bold">{ord.tokens_spent} tokens</span>
+                  </div>
+                ))
+              )}
+            </div>
+          </div>
+        )}
+
+        {activeTab === 'notifications' && (
+          <div className="space-y-6">
+            <form
+              onSubmit={handleSaveNotifSettings}
+              className="bg-neutral-900 border border-neutral-800 rounded-3xl p-6 space-y-4"
+            >
+              <h2 className="text-base font-black text-pink-400">
+                ✉️ E-mail Principal & Avisos de Pagamentos
+              </h2>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div>
+                  <label className="block text-xs font-bold text-neutral-300 mb-1">
+                    E-mail Principal para Notificações & Asaas
+                  </label>
+                  <input
+                    type="email"
+                    value={notifSettings.notify_email}
+                    onChange={(e) =>
+                      setNotifSettings((prev) => ({ ...prev, notify_email: e.target.value }))
+                    }
+                    className="w-full bg-neutral-950 border border-neutral-800 rounded-xl px-3.5 py-2 text-xs text-white"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-bold text-neutral-300 mb-1">
+                    Nome do Remetente
+                  </label>
+                  <input
+                    type="text"
+                    value={notifSettings.sender_name}
+                    onChange={(e) =>
+                      setNotifSettings((prev) => ({ ...prev, sender_name: e.target.value }))
+                    }
+                    className="w-full bg-neutral-950 border border-neutral-800 rounded-xl px-3.5 py-2 text-xs text-white"
+                  />
+                </div>
+              </div>
+
+              <div className="flex flex-wrap gap-5 text-xs font-bold">
+                <label className="flex items-center gap-2 text-pink-400 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={notifSettings.notify_vip_purchase}
+                    onChange={(e) =>
+                      setNotifSettings((prev) => ({
+                        ...prev,
+                        notify_vip_purchase: e.target.checked
+                      }))
+                    }
+                    className="accent-pink-500"
+                  />
+                  Avisar compras VIP
+                </label>
+
+                <label className="flex items-center gap-2 text-yellow-400 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={notifSettings.notify_token_purchase}
+                    onChange={(e) =>
+                      setNotifSettings((prev) => ({
+                        ...prev,
+                        notify_token_purchase: e.target.checked
+                      }))
+                    }
+                    className="accent-yellow-500"
+                  />
+                  Avisar recargas de tokens Pix
+                </label>
+
+                <label className="flex items-center gap-2 text-purple-400 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={notifSettings.notify_gifts}
+                    onChange={(e) =>
+                      setNotifSettings((prev) => ({ ...prev, notify_gifts: e.target.checked }))
+                    }
+                    className="accent-purple-500"
+                  />
+                  Avisar presentes / mimos
+                </label>
+              </div>
+
+              <div className="flex flex-wrap items-center justify-between gap-3 pt-2">
+                <button
+                  type="button"
+                  onClick={handleSendTestEmail}
+                  disabled={sendingTestEmail}
+                  className="px-4 py-2.5 bg-neutral-800 hover:bg-neutral-700 rounded-xl text-xs font-bold"
+                >
+                  {sendingTestEmail ? 'Enviando teste...' : '📨 Testar Notificação por E-mail'}
+                </button>
+
+                <button
+                  type="submit"
+                  disabled={savingNotif}
+                  className="px-5 py-2.5 bg-gradient-to-r from-pink-600 to-purple-600 rounded-xl text-xs font-black"
+                >
+                  {savingNotif ? 'Salvando...' : 'Salvar Preferências'}
+                </button>
+              </div>
+            </form>
+
+            <div className="bg-neutral-900 border border-neutral-800 rounded-3xl p-6 space-y-3">
+              <h3 className="text-sm font-black text-white">Registro de Notificações</h3>
+              {notifLogs.length === 0 ? (
+                <p className="text-xs text-neutral-400">
+                  Nenhuma notificação registrada ainda. Clique em Testar Notificação por E-mail para testar.
+                </p>
+              ) : (
+                notifLogs.map((log) => (
+                  <div
+                    key={log.id}
+                    className="flex flex-wrap items-center justify-between gap-2 bg-neutral-950 border border-neutral-800 rounded-2xl p-3 text-xs"
+                  >
+                    <div>
+                      <p className="font-bold text-white">{log.subject}</p>
+                      <p className="text-[11px] text-neutral-400">
+                        Para: {log.recipient_email} • Evento: {log.event_type}
+                      </p>
+                    </div>
+                    <span className="text-[10px] font-bold bg-neutral-800 text-cyan-300 px-2.5 py-1 rounded-full">
+                      {log.delivery_status}
+                    </span>
+                  </div>
+                ))
+              )}
+            </div>
           </div>
         )}
 
@@ -2987,18 +3716,6 @@ export default function AdminPage() {
             )}
           </div>
         )}
-
-        {activeTab !== 'overview' &&
-          activeTab !== 'posts' &&
-          activeTab !== 'feed_manager' &&
-          activeTab !== 'layout' &&
-          activeTab !== 'tokens' &&
-          activeTab !== 'members' && (
-            <div className="bg-neutral-900/80 border border-neutral-800 rounded-3xl p-6 text-xs text-neutral-300">
-              Módulo <strong className="text-white">{currentItem.label}</strong> pronto para entrar na
-              próxima etapa.
-            </div>
-          )}
       </main>
     </div>
   );
