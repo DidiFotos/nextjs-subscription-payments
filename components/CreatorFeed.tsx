@@ -32,6 +32,21 @@ interface CommentItem {
   created_at?: string;
 }
 
+interface GiftItem {
+  id: string;
+  name: string;
+  icon: string;
+  token_cost: number;
+  active: boolean;
+}
+
+interface LiveSettings {
+  is_live: boolean;
+  title: string;
+  stream_url: string;
+  vip_only: boolean;
+}
+
 interface SiteSettings {
   brand_name: string;
   creator_handle: string;
@@ -71,6 +86,8 @@ interface CreatorFeedProps {
   user: any;
 }
 
+const DEFAULT_NOTIFY_EMAIL = 'diegopixcaixa01@gmail.com';
+
 const DEFAULT_STORIES: StoryItem[] = [
   { id: 's1', label: 'Destaques', image: 'https://picsum.photos/120/120?random=50' },
   { id: 's2', label: 'Ensaios', image: 'https://picsum.photos/120/120?random=51' },
@@ -105,6 +122,12 @@ const DEFAULT_TOKEN_SETTINGS: TokenSettings = {
     'Use tokens para abrir fotos secretas, enviar mimos ou pedir conteúdos personalizados.',
   allow_custom_amount: true
 };
+
+const DEFAULT_GIFTS: GiftItem[] = [
+  { id: 'g-1', name: 'Rosa VIP', icon: '🌹', token_cost: 10, active: true },
+  { id: 'g-2', name: 'Champagne', icon: '🥂', token_cost: 25, active: true },
+  { id: 'g-3', name: 'Coroa Diamante', icon: '👑', token_cost: 50, active: true }
+];
 
 const FALLBACK_PACKAGES: TokenPackage[] = [
   {
@@ -205,6 +228,16 @@ export default function CreatorFeed({ user }: CreatorFeedProps) {
     DEFAULT_TOKEN_SETTINGS.min_tokens_purchase
   );
 
+  const [liveSettings, setLiveSettings] = useState<LiveSettings>({
+    is_live: false,
+    title: 'Live Exclusiva com Membros',
+    stream_url: '',
+    vip_only: false
+  });
+  const [gifts, setGifts] = useState<GiftItem[]>(DEFAULT_GIFTS);
+  const [isGiftModalOpen, setIsGiftModalOpen] = useState(false);
+  const [sendingGiftId, setSendingGiftId] = useState<string | null>(null);
+
   const [likeCounts, setLikeCounts] = useState<Record<string, number>>({});
   const [likedPostIds, setLikedPostIds] = useState<string[]>([]);
   const [commentsByPost, setCommentsByPost] = useState<Record<string, CommentItem[]>>({});
@@ -234,6 +267,7 @@ export default function CreatorFeed({ user }: CreatorFeedProps) {
   useEffect(() => {
     const init = async () => {
       const showDemos = await fetchSiteAndTokenConfig();
+      await fetchLiveAndGifts();
       await fetchPosts(showDemos);
       await fetchLikesAndComments();
       if (user) {
@@ -326,6 +360,41 @@ export default function CreatorFeed({ user }: CreatorFeedProps) {
     }
 
     return allowDemos;
+  };
+
+  const fetchLiveAndGifts = async () => {
+    try {
+      const { data: liveData } = await supabase
+        .from('live_settings')
+        .select('*')
+        .eq('id', 1)
+        .maybeSingle();
+
+      if (liveData) {
+        setLiveSettings({
+          is_live: Boolean(liveData.is_live),
+          title: liveData.title || 'Live Exclusiva com Membros',
+          stream_url: liveData.stream_url || '',
+          vip_only: Boolean(liveData.vip_only)
+        });
+      }
+    } catch {
+      // Ignora
+    }
+
+    try {
+      const { data: giftData } = await supabase
+        .from('gifts')
+        .select('*')
+        .eq('active', true)
+        .order('token_cost', { ascending: true });
+
+      if (Array.isArray(giftData) && giftData.length > 0) {
+        setGifts(giftData);
+      }
+    } catch {
+      // Mantém DEFAULT_GIFTS
+    }
   };
 
   const fetchUserProfile = async () => {
@@ -486,6 +555,59 @@ export default function CreatorFeed({ user }: CreatorFeedProps) {
     }
   };
 
+  const handleSendGift = async (gift: GiftItem) => {
+    if (isBlocked) {
+      alert('Sua conta está bloqueada no momento.');
+      return;
+    }
+    const cost = Math.max(1, Number(gift.token_cost || 10));
+    if (tokensBalance < cost) {
+      alert(`Você tem ${tokensBalance} tokens e precisa de ${cost} para enviar ${gift.name}.`);
+      setIsGiftModalOpen(false);
+      setIsTokensModalOpen(true);
+      return;
+    }
+
+    setSendingGiftId(gift.id);
+    try {
+      const nextBalance = tokensBalance - cost;
+      setTokensBalance(nextBalance);
+
+      if (user) {
+        await supabase
+          .from('profiles')
+          .update({ tokens_balance: nextBalance })
+          .eq('id', user.id);
+      }
+
+      await supabase.from('gift_orders').insert([
+        {
+          gift_id: gift.id,
+          gift_name: gift.name,
+          gift_icon: gift.icon || '🎁',
+          tokens_spent: cost,
+          sender_name: commentAuthor.trim() || 'Membro',
+          sender_email: user?.email || DEFAULT_NOTIFY_EMAIL
+        }
+      ]);
+
+      fetch('/api/notifications/email', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          eventType: 'gift_sent',
+          subject: `Novo Mimo Recebido: ${gift.icon} ${gift.name}`,
+          details: `${commentAuthor.trim() || 'Membro'} (${user?.email || 'visitante'}) enviou ${gift.name} por ${cost} tokens.`
+        })
+      }).catch(() => {});
+
+      alert(`${gift.icon} Presente "${gift.name}" enviado com sucesso!`);
+      setIsGiftModalOpen(false);
+    } finally {
+      setSendingGiftId(null);
+    }
+  };
+
   const handleCreateAsaasPayment = async (
     title: string,
     value: number,
@@ -507,7 +629,7 @@ export default function CreatorFeed({ user }: CreatorFeedProps) {
           type,
           tokensAmount,
           userId: user?.id || null,
-          userEmail: user?.email || null
+          userEmail: user?.email || DEFAULT_NOTIFY_EMAIL
         })
       });
       const data = await res.json();
@@ -658,6 +780,49 @@ export default function CreatorFeed({ user }: CreatorFeedProps) {
           </div>
         </div>
       </div>
+
+      {liveSettings.is_live && (
+        <div className="max-w-xl mx-auto px-4 pt-4">
+          <div className="bg-gradient-to-r from-red-600/20 via-pink-600/20 to-purple-600/20 border border-red-500/40 rounded-2xl p-3.5 flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-center gap-2.5">
+              <span className="px-2 py-0.5 bg-red-600 text-white text-[10px] font-black rounded-full animate-pulse">
+                AO VIVO
+              </span>
+              <div>
+                <p className="text-xs font-black text-white">{liveSettings.title}</p>
+                {liveSettings.vip_only && (
+                  <p className="text-[10px] text-pink-300 font-bold">Exclusiva para VIPs</p>
+                )}
+              </div>
+            </div>
+
+            {liveSettings.vip_only && role !== 'vip' ? (
+              <button
+                type="button"
+                onClick={() =>
+                  handleCreateAsaasPayment(
+                    `Assinatura VIP (${siteSettings.vip_duration_days} dias)`,
+                    Number(siteSettings.vip_price_brl || 49.9),
+                    'vip'
+                  )
+                }
+                className="px-3 py-1.5 bg-pink-600 rounded-xl text-xs font-black"
+              >
+                Liberar VIP
+              </button>
+            ) : liveSettings.stream_url ? (
+              <a
+                href={liveSettings.stream_url}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="px-3.5 py-1.5 bg-red-600 hover:bg-red-500 rounded-xl text-xs font-black"
+              >
+                Assistir Live ↗
+              </a>
+            ) : null}
+          </div>
+        </div>
+      )}
 
       {siteSettings.show_stories && (
         <section className="max-w-xl mx-auto px-4 py-5 overflow-x-auto flex gap-4 border-b border-neutral-900">
@@ -828,7 +993,7 @@ export default function CreatorFeed({ user }: CreatorFeedProps) {
 
                   <button
                     type="button"
-                    onClick={() => setIsTokensModalOpen(true)}
+                    onClick={() => setIsGiftModalOpen(true)}
                     className="flex items-center gap-1 text-yellow-400 bg-yellow-500/10 px-3 py-1.5 rounded-xl border border-yellow-500/20 hover:bg-yellow-500/20 transition font-bold"
                   >
                     <span>🎁</span>
@@ -840,6 +1005,55 @@ export default function CreatorFeed({ user }: CreatorFeedProps) {
           })
         )}
       </main>
+
+      {isGiftModalOpen && (
+        <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="bg-neutral-900 border border-neutral-800 rounded-3xl max-w-sm w-full p-6 shadow-2xl space-y-4">
+            <div className="flex justify-between items-center">
+              <h3 className="text-base font-black text-yellow-400">🎁 Enviar Presente / Mimo</h3>
+              <button
+                onClick={() => setIsGiftModalOpen(false)}
+                className="text-neutral-400 hover:text-white text-sm font-bold"
+              >
+                ✕
+              </button>
+            </div>
+            <p className="text-xs text-neutral-400">
+              Seu saldo: <strong className="text-yellow-400">{tokensBalance} tokens</strong>
+            </p>
+
+            <div className="space-y-2">
+              {gifts.map((gift) => (
+                <button
+                  key={gift.id}
+                  type="button"
+                  disabled={sendingGiftId === gift.id}
+                  onClick={() => handleSendGift(gift)}
+                  className="w-full py-3 px-4 bg-neutral-950 hover:bg-neutral-800 border border-yellow-500/25 rounded-xl text-xs font-bold flex items-center justify-between transition disabled:opacity-50"
+                >
+                  <span>
+                    {gift.icon} {gift.name}
+                  </span>
+                  <span className="text-yellow-400">
+                    {sendingGiftId === gift.id ? 'Enviando...' : `${gift.token_cost} tokens →`}
+                  </span>
+                </button>
+              ))}
+            </div>
+
+            <button
+              type="button"
+              onClick={() => {
+                setIsGiftModalOpen(false);
+                setIsTokensModalOpen(true);
+              }}
+              className="w-full py-2 bg-neutral-800 hover:bg-neutral-700 rounded-xl text-xs font-bold text-neutral-200"
+            >
+              + Recarregar Tokens via Pix
+            </button>
+          </div>
+        </div>
+      )}
 
       {activeCommentPost && (
         <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4">
