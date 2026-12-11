@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import Link from 'next/link';
 import { createClient } from '@/utils/supabase/client';
 
@@ -9,6 +9,8 @@ interface Post {
   title: string;
   description?: string;
   media_url: string;
+  media_urls?: string[];
+  creator_name?: string;
   is_album?: boolean;
   album_price?: number;
   token_price?: number;
@@ -83,7 +85,7 @@ interface TokenPackage {
 }
 
 interface CreatorFeedProps {
-  user: any;
+  user?: any;
 }
 
 const DEFAULT_NOTIFY_EMAIL = 'diegopixcaixa01@gmail.com';
@@ -211,9 +213,34 @@ function getVisitorKey() {
   return key;
 }
 
-export default function CreatorFeed({ user }: CreatorFeedProps) {
+function getPostMediaList(post: Post): string[] {
+  if (Array.isArray(post.media_urls) && post.media_urls.length > 0) {
+    return post.media_urls.filter(Boolean);
+  }
+  const raw = String(post.media_url || '').trim();
+  if (!raw) return [];
+  if (raw.startsWith('[')) {
+    try {
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed)) return parsed.map(String).filter(Boolean);
+    } catch {
+      // Segue como string normal
+    }
+  }
+  if (raw.includes(',')) {
+    const parts = raw
+      .split(',')
+      .map((s) => s.trim())
+      .filter((s) => s.startsWith('http') || s.startsWith('/'));
+    if (parts.length > 1) return parts;
+  }
+  return [raw];
+}
+
+export default function CreatorFeed({ user: initialUser }: CreatorFeedProps) {
   const supabase = createClient() as any;
 
+  const [currentUser, setCurrentUser] = useState<any>(initialUser || null);
   const [posts, setPosts] = useState<Post[]>([]);
   const [loading, setLoading] = useState(true);
   const [role, setRole] = useState<'free' | 'vip'>('free');
@@ -228,25 +255,39 @@ export default function CreatorFeed({ user }: CreatorFeedProps) {
     DEFAULT_TOKEN_SETTINGS.min_tokens_purchase
   );
 
+  // Live & Regra dos 5 minutos (300 segundos)
   const [liveSettings, setLiveSettings] = useState<LiveSettings>({
     is_live: false,
     title: 'Live Exclusiva com Membros',
     stream_url: '',
     vip_only: false
   });
+  const [isWatchingLive, setIsWatchingLive] = useState<boolean>(false);
+  const [liveSecondsWatched, setLiveSecondsWatched] = useState<number>(0);
+  const [showLiveRegisterWall, setShowLiveRegisterWall] = useState<boolean>(false);
+
   const [gifts, setGifts] = useState<GiftItem[]>(DEFAULT_GIFTS);
   const [isGiftModalOpen, setIsGiftModalOpen] = useState(false);
   const [sendingGiftId, setSendingGiftId] = useState<string | null>(null);
 
+  // Curtidas e Comentários Inline (abaixo de cada foto, sem popup)
   const [likeCounts, setLikeCounts] = useState<Record<string, number>>({});
   const [likedPostIds, setLikedPostIds] = useState<string[]>([]);
   const [commentsByPost, setCommentsByPost] = useState<Record<string, CommentItem[]>>({});
-  const [activeCommentPost, setActiveCommentPost] = useState<Post | null>(null);
+  const [commentInputs, setCommentInputs] = useState<Record<string, string>>({});
+  const [expandedComments, setExpandedComments] = useState<Record<string, boolean>>({});
   const [commentAuthor, setCommentAuthor] = useState<string>(
-    user?.email?.split('@')[0] || 'Membro'
+    initialUser?.email?.split('@')[0] || 'Membro'
   );
-  const [commentText, setCommentText] = useState<string>('');
-  const [submittingComment, setSubmittingComment] = useState<boolean>(false);
+  const [submittingCommentPostId, setSubmittingCommentPostId] = useState<string | null>(null);
+
+  // Lightbox Tela Cheia + Arraste lateral para Álbuns
+  const [lightboxMedia, setLightboxMedia] = useState<string[] | null>(null);
+  const [lightboxIndex, setLightboxIndex] = useState<number>(0);
+  const dragStartX = useRef<number | null>(null);
+
+  // Modal de Cadastro Obrigatório (compra de Tokens)
+  const [authRequiredMessage, setAuthRequiredMessage] = useState<string | null>(null);
 
   const [isTokensModalOpen, setIsTokensModalOpen] = useState(false);
   const [pixModalData, setPixModalData] = useState<{
@@ -258,42 +299,126 @@ export default function CreatorFeed({ user }: CreatorFeedProps) {
   } | null>(null);
   const [generatingPix, setGeneratingPix] = useState(false);
 
+  // 1. Carregamento inicial completo do feed, configurações, likes, comentários e perfil
   useEffect(() => {
-  if (typeof window === 'undefined') return;
+    let active = true;
 
-  let sessionId = sessionStorage.getItem('didifotos_live_session_id');
-  if (!sessionId) {
-    sessionId = `sess_${Date.now()}_${Math.random().toString(36).slice(2, 9)}`;
-    sessionStorage.setItem('didifotos_live_session_id', sessionId);
-  }
+    const initFeed = async () => {
+      let resolvedUser = initialUser || null;
+      if (!resolvedUser) {
+        try {
+          const { data } = await supabase.auth.getUser();
+          resolvedUser = data?.user || null;
+        } catch {
+          // Visitante anônimo
+        }
+      }
+      if (!active) return;
+      setCurrentUser(resolvedUser);
+      if (resolvedUser?.email) {
+        setCommentAuthor(resolvedUser.email.split('@')[0]);
+      }
 
-  let startedAt = sessionStorage.getItem('didifotos_live_started_at');
-  if (!startedAt) {
-    startedAt = new Date().toISOString();
-    sessionStorage.setItem('didifotos_live_started_at', startedAt);
-  }
+      const allowDemos = await fetchSiteAndTokenConfig(resolvedUser);
+      await Promise.all([
+        fetchPosts(allowDemos),
+        fetchLiveAndGifts(),
+        fetchLikesAndComments(),
+        resolvedUser ? fetchUserProfile(resolvedUser.id) : Promise.resolve()
+      ]);
+    };
 
-  const sendPresence = () => {
-    fetch('/api/presence', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        sessionId,
-        startedAt,
-        userId: user?.id || null,
-        visitorLabel: user?.email || 'Visitante',
-        role,
-        pagePath: window.location.pathname
-      })
-    }).catch(() => {});
-  };
+    initFeed();
 
-  sendPresence();
-  const timer = window.setInterval(sendPresence, 15000);
-  return () => window.clearInterval(timer);
-}, [user, role]);
-  
-  const fetchSiteAndTokenConfig = async (): Promise<boolean> => {
+    const { data: authListener } = supabase.auth.onAuthStateChange((_event: string, session: any) => {
+      const nextUser = session?.user || null;
+      setCurrentUser(nextUser);
+      if (nextUser) {
+        setShowLiveRegisterWall(false);
+        setAuthRequiredMessage(null);
+        if (nextUser.email) setCommentAuthor(nextUser.email.split('@')[0]);
+        fetchUserProfile(nextUser.id);
+      }
+    });
+
+    return () => {
+      active = false;
+      authListener?.subscription?.unsubscribe();
+    };
+  }, [initialUser]);
+
+  // 2. Heartbeat de presença e tempo na página (Mapa ao vivo no painel Admin)
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+
+    let sessionId = sessionStorage.getItem('didifotos_live_session_id');
+    if (!sessionId) {
+      sessionId = `sess_${Date.now()}_${Math.random().toString(36).slice(2, 9)}`;
+      sessionStorage.setItem('didifotos_live_session_id', sessionId);
+    }
+
+    let startedAt = sessionStorage.getItem('didifotos_live_started_at');
+    if (!startedAt) {
+      startedAt = new Date().toISOString();
+      sessionStorage.setItem('didifotos_live_started_at', startedAt);
+    }
+
+    const sendPresence = () => {
+      fetch('/api/presence', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          sessionId,
+          startedAt,
+          userId: currentUser?.id || null,
+          visitorLabel: currentUser?.email || 'Visitante',
+          role,
+          pagePath: window.location.pathname
+        })
+      }).catch(() => {});
+    };
+
+    sendPresence();
+    const timer = window.setInterval(sendPresence, 15000);
+    return () => window.clearInterval(timer);
+  }, [currentUser, role]);
+
+  // 3. Cronômetro de 5 minutos (300s) na Live para visitantes sem cadastro
+  useEffect(() => {
+    if (!liveSettings.is_live || !isWatchingLive || currentUser) return;
+
+    const timer = window.setInterval(() => {
+      setLiveSecondsWatched((prev) => {
+        const next = prev + 1;
+        if (next >= 300) {
+          setShowLiveRegisterWall(true);
+        }
+        return next;
+      });
+    }, 1000);
+
+    return () => window.clearInterval(timer);
+  }, [liveSettings.is_live, isWatchingLive, currentUser]);
+
+  // 4. Atalhos de teclado no Lightbox (Esc, Seta Esquerda, Seta Direita)
+  useEffect(() => {
+    if (!lightboxMedia) return;
+
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setLightboxMedia(null);
+      if (e.key === 'ArrowRight') {
+        setLightboxIndex((prev) => (prev + 1) % lightboxMedia.length);
+      }
+      if (e.key === 'ArrowLeft') {
+        setLightboxIndex((prev) => (prev - 1 + lightboxMedia.length) % lightboxMedia.length);
+      }
+    };
+
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [lightboxMedia]);
+
+  const fetchSiteAndTokenConfig = async (resolvedUser: any): Promise<boolean> => {
     let allowDemos = DEFAULT_SITE_SETTINGS.show_demo_posts;
     try {
       const { data: siteData } = await supabase
@@ -350,7 +475,7 @@ export default function CreatorFeed({ user }: CreatorFeedProps) {
           allow_custom_amount: Boolean(tokData.allow_custom_amount ?? true)
         });
         setCustomTokensQty(minTokens);
-        if (!user) {
+        if (!resolvedUser) {
           setTokensBalance(welcome);
         }
       }
@@ -411,13 +536,13 @@ export default function CreatorFeed({ user }: CreatorFeedProps) {
     }
   };
 
-  const fetchUserProfile = async () => {
+  const fetchUserProfile = async (userId: string) => {
     try {
       const { data } = await supabase
         .from('profiles')
         .select('role, tokens_balance, is_blocked')
-        .eq('id', user.id)
-        .single();
+        .eq('id', userId)
+        .maybeSingle();
 
       if (data) {
         if (data.role === 'vip') setRole('vip');
@@ -492,6 +617,31 @@ export default function CreatorFeed({ user }: CreatorFeedProps) {
     }
   };
 
+  // Lightbox Tela Cheia + Arraste lateral para Álbuns
+  const openLightbox = (urls: string[], startIndex = 0) => {
+    if (!urls.length) return;
+    setLightboxMedia(urls);
+    setLightboxIndex(startIndex);
+  };
+
+  const handleDragStart = (clientX: number) => {
+    dragStartX.current = clientX;
+  };
+
+  const handleDragEnd = (clientX: number) => {
+    if (dragStartX.current === null || !lightboxMedia || lightboxMedia.length <= 1) {
+      dragStartX.current = null;
+      return;
+    }
+    const deltaX = clientX - dragStartX.current;
+    if (deltaX <= -45) {
+      setLightboxIndex((prev) => (prev + 1) % lightboxMedia.length);
+    } else if (deltaX >= 45) {
+      setLightboxIndex((prev) => (prev - 1 + lightboxMedia.length) % lightboxMedia.length);
+    }
+    dragStartX.current = null;
+  };
+
   const handleToggleLike = async (postId: string) => {
     if (isBlocked) {
       alert('Sua conta está bloqueada no momento.');
@@ -520,7 +670,7 @@ export default function CreatorFeed({ user }: CreatorFeedProps) {
           {
             post_id: postId,
             visitor_key: visitorKey,
-            user_id: user?.id || null
+            user_id: currentUser?.id || null
           }
         ]);
       }
@@ -529,21 +679,25 @@ export default function CreatorFeed({ user }: CreatorFeedProps) {
     }
   };
 
-  const handleAddComment = async (e: React.FormEvent) => {
+  // Comentário direto abaixo da foto (sem abrir popup)
+  const handleAddCommentInline = async (postId: string, e: React.FormEvent) => {
     e.preventDefault();
     if (isBlocked) {
       alert('Sua conta está bloqueada para enviar comentários.');
       return;
     }
-    if (!activeCommentPost || !commentText.trim()) return;
+    const text = (commentInputs[postId] || '').trim();
+    if (!text) return;
 
-    setSubmittingComment(true);
+    setSubmittingCommentPostId(postId);
     try {
       const payload = {
-        post_id: activeCommentPost.id,
-        author_name: commentAuthor.trim() || 'Membro',
-        user_id: user?.id || null,
-        content: commentText.trim()
+        post_id: postId,
+        author_name:
+          (currentUser?.email ? currentUser.email.split('@')[0] : commentAuthor.trim()) ||
+          'Visitante',
+        user_id: currentUser?.id || null,
+        content: text
       };
 
       const { data, error } = await supabase
@@ -560,13 +714,24 @@ export default function CreatorFeed({ user }: CreatorFeedProps) {
       if (!error || !data) {
         setCommentsByPost((prev) => ({
           ...prev,
-          [activeCommentPost.id]: [...(prev[activeCommentPost.id] || []), savedItem]
+          [postId]: [...(prev[postId] || []), savedItem]
         }));
       }
-      setCommentText('');
+      setCommentInputs((prev) => ({ ...prev, [postId]: '' }));
     } finally {
-      setSubmittingComment(false);
+      setSubmittingCommentPostId(null);
     }
+  };
+
+  // Exige cadastro antes de abrir compra de tokens
+  const handleOpenTokensPurchase = () => {
+    if (!currentUser) {
+      setAuthRequiredMessage(
+        'Para comprar tokens e enviar mimos nas lives, faça seu cadastro gratuito ou entre na sua conta de membro.'
+      );
+      return;
+    }
+    setIsTokensModalOpen(true);
   };
 
   const handleSendGift = async (gift: GiftItem) => {
@@ -578,7 +743,7 @@ export default function CreatorFeed({ user }: CreatorFeedProps) {
     if (tokensBalance < cost) {
       alert(`Você tem ${tokensBalance} tokens e precisa de ${cost} para enviar ${gift.name}.`);
       setIsGiftModalOpen(false);
-      setIsTokensModalOpen(true);
+      handleOpenTokensPurchase();
       return;
     }
 
@@ -587,11 +752,11 @@ export default function CreatorFeed({ user }: CreatorFeedProps) {
       const nextBalance = tokensBalance - cost;
       setTokensBalance(nextBalance);
 
-      if (user) {
+      if (currentUser) {
         await supabase
           .from('profiles')
           .update({ tokens_balance: nextBalance })
-          .eq('id', user.id);
+          .eq('id', currentUser.id);
       }
 
       await supabase.from('gift_orders').insert([
@@ -601,7 +766,7 @@ export default function CreatorFeed({ user }: CreatorFeedProps) {
           gift_icon: gift.icon || '🎁',
           tokens_spent: cost,
           sender_name: commentAuthor.trim() || 'Membro',
-          sender_email: user?.email || DEFAULT_NOTIFY_EMAIL
+          sender_email: currentUser?.email || DEFAULT_NOTIFY_EMAIL
         }
       ]);
 
@@ -611,7 +776,7 @@ export default function CreatorFeed({ user }: CreatorFeedProps) {
         body: JSON.stringify({
           eventType: 'gift_sent',
           subject: `Novo Mimo Recebido: ${gift.icon} ${gift.name}`,
-          details: `${commentAuthor.trim() || 'Membro'} (${user?.email || 'visitante'}) enviou ${gift.name} por ${cost} tokens.`
+          details: `${commentAuthor.trim() || 'Membro'} (${currentUser?.email || 'visitante'}) enviou ${gift.name} por ${cost} tokens.`
         })
       }).catch(() => {});
 
@@ -628,6 +793,12 @@ export default function CreatorFeed({ user }: CreatorFeedProps) {
     type: 'vip' | 'tokens',
     tokensAmount = 0
   ) => {
+    if (type === 'tokens' && !currentUser) {
+      setAuthRequiredMessage(
+        'Cadastre-se gratuitamente antes de gerar o Pix para recarregar seus tokens.'
+      );
+      return;
+    }
     if (isBlocked) {
       alert('Sua conta está bloqueada no momento.');
       return;
@@ -642,8 +813,8 @@ export default function CreatorFeed({ user }: CreatorFeedProps) {
           value,
           type,
           tokensAmount,
-          userId: user?.id || null,
-          userEmail: user?.email || DEFAULT_NOTIFY_EMAIL
+          userId: currentUser?.id || null,
+          userEmail: currentUser?.email || DEFAULT_NOTIFY_EMAIL
         })
       });
       const data = await res.json();
@@ -674,7 +845,7 @@ export default function CreatorFeed({ user }: CreatorFeedProps) {
     const cost = Math.max(1, Number(post.token_price || 10));
     if (tokensBalance < cost) {
       alert(`Saldo insuficiente! Você precisa de ${cost} tokens para abrir esta mídia.`);
-      setIsTokensModalOpen(true);
+      handleOpenTokensPurchase();
       return;
     }
 
@@ -682,12 +853,19 @@ export default function CreatorFeed({ user }: CreatorFeedProps) {
     setTokensBalance(newBalance);
     setUnlockedPosts((prev) => [...prev, post.id]);
 
-    if (user) {
+    if (currentUser) {
       await supabase
         .from('profiles')
         .update({ tokens_balance: newBalance })
-        .eq('id', user.id);
+        .eq('id', currentUser.id);
     }
+  };
+
+  const formatRemainingLiveTimer = (watchedSec: number) => {
+    const remaining = Math.max(0, 300 - watchedSec);
+    const m = Math.floor(remaining / 60);
+    const s = remaining % 60;
+    return `${m}:${String(s).padStart(2, '0')}`;
   };
 
   const formattedVipPrice = `R$ ${Number(siteSettings.vip_price_brl || 0)
@@ -703,7 +881,7 @@ export default function CreatorFeed({ user }: CreatorFeedProps) {
   );
   const customTotalBrl = effectiveCustomQty * (Number(tokenSettings.unit_price_brl) || 0);
 
-  if (user && isBlocked) {
+  if (currentUser && isBlocked) {
     return (
       <div className="min-h-screen bg-[#050505] text-white flex items-center justify-center p-4">
         <div className="bg-neutral-900 border border-red-500/40 rounded-3xl max-w-md w-full p-6 text-center space-y-4 shadow-2xl">
@@ -712,7 +890,7 @@ export default function CreatorFeed({ user }: CreatorFeedProps) {
           </div>
           <h1 className="text-lg font-black text-white">Acesso Temporariamente Bloqueado</h1>
           <p className="text-xs text-neutral-400">
-            Sua conta ({user.email}) teve o acesso ao feed restrito pela administração.
+            Sua conta ({currentUser.email}) teve o acesso ao feed restrito pela administração.
           </p>
           <div className="flex justify-center gap-3 pt-1">
             <Link
@@ -720,12 +898,6 @@ export default function CreatorFeed({ user }: CreatorFeedProps) {
               className="px-4 py-2 bg-neutral-800 hover:bg-neutral-700 rounded-xl text-xs font-bold"
             >
               Minha Conta
-            </Link>
-            <Link
-              href="/admin"
-              className="px-4 py-2 bg-pink-600/20 text-pink-300 border border-pink-500/30 rounded-xl text-xs font-bold"
-            >
-              Painel Admin
             </Link>
           </div>
         </div>
@@ -735,27 +907,33 @@ export default function CreatorFeed({ user }: CreatorFeedProps) {
 
   return (
     <div className="min-h-screen bg-[#050505] text-white pb-20">
+      {/* Cabeçalho sem barra Admin: Login Membro + Cadastro de Modelo direto para o painel */}
       <div className="sticky top-0 z-40 bg-neutral-950/90 backdrop-blur-md border-b border-neutral-800 px-4 py-3">
         <div className="max-w-2xl mx-auto flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2">
             <span className="text-base font-black tracking-wider bg-gradient-to-r from-pink-500 to-purple-500 bg-clip-text text-transparent">
               {siteSettings.brand_name}
             </span>
-            <Link
-              href="/admin"
-              className="bg-neutral-900 hover:bg-neutral-800 text-pink-400 border border-pink-500/30 text-[11px] font-bold px-2.5 py-1 rounded-lg transition"
-            >
-              ⚙️ Admin
-            </Link>
+            {liveSettings.is_live && (
+              <button
+                type="button"
+                onClick={() => setIsWatchingLive(true)}
+                className="px-2.5 py-0.5 bg-red-600/20 border border-red-500 text-red-400 text-[10px] font-black rounded-full animate-pulse"
+              >
+                ● LIVE
+              </button>
+            )}
           </div>
 
           <div className="flex items-center gap-2">
             <button
-              onClick={() => setIsTokensModalOpen(true)}
+              onClick={handleOpenTokensPurchase}
               className="bg-neutral-900 border border-yellow-500/30 px-3 py-1.5 rounded-full text-xs font-bold flex items-center gap-1 hover:bg-neutral-800 transition"
             >
               <span>🪙</span>
-              <span className="text-yellow-400">{tokensBalance}</span>
+              <span className="text-yellow-400">
+                {currentUser ? tokensBalance : 'Comprar Tokens'}
+              </span>
             </button>
 
             <button
@@ -776,7 +954,7 @@ export default function CreatorFeed({ user }: CreatorFeedProps) {
                   : `Seja VIP • ${formattedVipPrice}`}
             </button>
 
-            {user ? (
+            {currentUser ? (
               <Link
                 href="/account"
                 className="bg-neutral-800 hover:bg-neutral-700 text-white text-xs font-semibold px-3 py-1.5 rounded-full border border-neutral-700 transition"
@@ -791,49 +969,102 @@ export default function CreatorFeed({ user }: CreatorFeedProps) {
                 Entrar / Membros
               </Link>
             )}
+
+            <Link
+              href="/admin?role=modelo"
+              className="bg-neutral-900 hover:bg-neutral-800 text-pink-300 border border-pink-500/40 text-xs font-bold px-3 py-1.5 rounded-full transition"
+            >
+              Cadastrar Modelo
+            </Link>
           </div>
         </div>
       </div>
 
+      {/* Live no Feed com prévia gratuita de 5 minutos para visitantes */}
       {liveSettings.is_live && (
         <div className="max-w-xl mx-auto px-4 pt-4">
-          <div className="bg-gradient-to-r from-red-600/20 via-pink-600/20 to-purple-600/20 border border-red-500/40 rounded-2xl p-3.5 flex flex-wrap items-center justify-between gap-3">
-            <div className="flex items-center gap-2.5">
-              <span className="px-2 py-0.5 bg-red-600 text-white text-[10px] font-black rounded-full animate-pulse">
-                AO VIVO
-              </span>
-              <div>
-                <p className="text-xs font-black text-white">{liveSettings.title}</p>
-                {liveSettings.vip_only && (
-                  <p className="text-[10px] text-pink-300 font-bold">Exclusiva para VIPs</p>
+          <div className="bg-gradient-to-r from-red-600/20 via-pink-600/20 to-purple-600/20 border border-red-500/40 rounded-2xl p-3.5 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="flex items-center gap-2.5">
+                <span className="px-2 py-0.5 bg-red-600 text-white text-[10px] font-black rounded-full animate-pulse">
+                  AO VIVO
+                </span>
+                <div>
+                  <p className="text-xs font-black text-white">{liveSettings.title}</p>
+                  {liveSettings.vip_only && (
+                    <p className="text-[10px] text-pink-300 font-bold">Exclusiva para VIPs</p>
+                  )}
+                </div>
+              </div>
+
+              <div className="flex items-center gap-2">
+                {!currentUser && isWatchingLive && (
+                  <span className="text-[10px] font-bold text-yellow-300 bg-yellow-500/10 border border-yellow-500/30 px-2.5 py-1 rounded-full">
+                    Grátis: {formatRemainingLiveTimer(liveSecondsWatched)}
+                  </span>
+                )}
+
+                {liveSettings.vip_only && role !== 'vip' ? (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      handleCreateAsaasPayment(
+                        `Assinatura VIP (${siteSettings.vip_duration_days} dias)`,
+                        Number(siteSettings.vip_price_brl || 49.9),
+                        'vip'
+                      )
+                    }
+                    className="px-3 py-1.5 bg-pink-600 rounded-xl text-xs font-black"
+                  >
+                    Liberar VIP
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => setIsWatchingLive((prev) => !prev)}
+                    className="px-3.5 py-1.5 bg-red-600 hover:bg-red-500 rounded-xl text-xs font-black"
+                  >
+                    {isWatchingLive ? 'Fechar Player' : 'Assistir Live'}
+                  </button>
                 )}
               </div>
             </div>
 
-            {liveSettings.vip_only && role !== 'vip' ? (
-              <button
-                type="button"
-                onClick={() =>
-                  handleCreateAsaasPayment(
-                    `Assinatura VIP (${siteSettings.vip_duration_days} dias)`,
-                    Number(siteSettings.vip_price_brl || 49.9),
-                    'vip'
-                  )
-                }
-                className="px-3 py-1.5 bg-pink-600 rounded-xl text-xs font-black"
-              >
-                Liberar VIP
-              </button>
-            ) : liveSettings.stream_url ? (
-              <a
-                href={liveSettings.stream_url}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="px-3.5 py-1.5 bg-red-600 hover:bg-red-500 rounded-xl text-xs font-black"
-              >
-                Assistir Live ↗
-              </a>
-            ) : null}
+            {isWatchingLive && !(liveSettings.vip_only && role !== 'vip') && (
+              <div className="relative rounded-2xl overflow-hidden bg-black border border-neutral-800 aspect-video flex items-center justify-center">
+                {showLiveRegisterWall && !currentUser ? (
+                  <div className="p-6 text-center max-w-sm space-y-3">
+                    <p className="text-sm font-black text-white">
+                      Seus 5 minutos gratuitos na live terminaram!
+                    </p>
+                    <p className="text-xs text-neutral-300">
+                      Cadastre-se gratuitamente agora para continuar assistindo à transmissão ao vivo.
+                    </p>
+                    <Link
+                      href="/signin"
+                      className="inline-block px-5 py-2.5 bg-gradient-to-r from-pink-600 to-purple-600 rounded-xl text-xs font-black text-white"
+                    >
+                      Cadastrar Grátis Agora
+                    </Link>
+                  </div>
+                ) : liveSettings.stream_url ? (
+                  <iframe
+                    src={liveSettings.stream_url}
+                    title={liveSettings.title}
+                    className="w-full h-full border-0"
+                    allow="camera; microphone; autoplay; fullscreen; encrypted-media"
+                    allowFullScreen
+                  />
+                ) : (
+                  <div className="p-6 text-center space-y-1">
+                    <p className="text-xs font-black text-pink-400">Transmissão Ao Vivo Ativa</p>
+                    <p className="text-[11px] text-neutral-400">
+                      Aguardando sinal de vídeo da sala da modelo...
+                    </p>
+                  </div>
+                )}
+              </div>
+            )}
           </div>
         </div>
       )}
@@ -860,6 +1091,7 @@ export default function CreatorFeed({ user }: CreatorFeedProps) {
         </section>
       )}
 
+      {/* Feed Geral de todos os modelos aberto para quem tem o link */}
       <main className="max-w-md mx-auto px-4 mt-6 flex flex-col gap-6">
         {loading ? (
           <div className="text-center py-16 text-neutral-500 text-sm">
@@ -868,18 +1100,14 @@ export default function CreatorFeed({ user }: CreatorFeedProps) {
         ) : posts.length === 0 ? (
           <div className="bg-neutral-900/80 border border-neutral-800 rounded-3xl p-8 text-center">
             <p className="text-sm font-bold text-white mb-1">Nenhuma publicação ativa no feed</p>
-            <p className="text-xs text-neutral-400 mb-4">
-              Envie suas fotos em /admin → Criar Post / Álbum para começar.
+            <p className="text-xs text-neutral-400">
+              Assim que os modelos publicarem fotos ou álbuns, elas aparecerão aqui.
             </p>
-            <Link
-              href="/admin"
-              className="inline-block px-4 py-2 bg-gradient-to-r from-pink-600 to-purple-600 rounded-xl text-xs font-black"
-            >
-              Ir para o Admin
-            </Link>
           </div>
         ) : (
           posts.map((post) => {
+            const mediaList = getPostMediaList(post);
+            const coverUrl = mediaList[0] || post.media_url;
             const postTokenCost = Math.max(1, Number(post.token_price || 10));
             const isUnlocked = unlockedPosts.includes(post.id);
             const isBlockedVip = post.is_vip && role !== 'vip';
@@ -890,7 +1118,9 @@ export default function CreatorFeed({ user }: CreatorFeedProps) {
 
             const isLiked = likedPostIds.includes(post.id);
             const postLikesCount = likeCounts[post.id] || 0;
-            const postCommentsCount = (commentsByPost[post.id] || []).length;
+            const postComments = commentsByPost[post.id] || [];
+            const isCommentsExpanded = Boolean(expandedComments[post.id]);
+            const visibleComments = isCommentsExpanded ? postComments : postComments.slice(-3);
 
             return (
               <article
@@ -908,33 +1138,57 @@ export default function CreatorFeed({ user }: CreatorFeedProps) {
                     </div>
                     <div>
                       <h3 className="text-xs font-bold text-white">
-                        {siteSettings.creator_handle}
+                        {post.creator_name || siteSettings.creator_handle}
                       </h3>
                       <p className="text-[10px] text-neutral-400">
                         {post.title || siteSettings.bio_text || 'Exclusivo'}
                       </p>
                     </div>
                   </div>
-                  {post.is_vip && (
-                    <span className="bg-pink-500/10 text-pink-400 border border-pink-500/30 text-[10px] font-extrabold px-2.5 py-1 rounded-full">
-                      VIP
-                    </span>
-                  )}
-                  {post.is_secret && (
-                    <span className="bg-yellow-500/10 text-yellow-400 border border-yellow-500/30 text-[10px] font-extrabold px-2.5 py-1 rounded-full">
-                      SECRETA
-                    </span>
-                  )}
+                  <div className="flex items-center gap-1.5">
+                    {(post.is_album || mediaList.length > 1) && (
+                      <span className="bg-purple-500/15 text-purple-300 border border-purple-500/30 text-[10px] font-extrabold px-2 py-0.5 rounded-full">
+                        ÁLBUM ({mediaList.length})
+                      </span>
+                    )}
+                    {post.is_vip && (
+                      <span className="bg-pink-500/10 text-pink-400 border border-pink-500/30 text-[10px] font-extrabold px-2.5 py-1 rounded-full">
+                        VIP
+                      </span>
+                    )}
+                    {post.is_secret && (
+                      <span className="bg-yellow-500/10 text-yellow-400 border border-yellow-500/30 text-[10px] font-extrabold px-2.5 py-1 rounded-full">
+                        SECRETA
+                      </span>
+                    )}
+                  </div>
                 </div>
 
+                {/* Foto / Álbum clicável para Tela Cheia + Arraste para o lado */}
                 <div className="relative aspect-[4/5] bg-neutral-950 overflow-hidden">
-                  <img
-                    src={post.media_url}
-                    alt={post.title}
-                    className={`w-full h-full object-cover transition duration-500 ${
-                      shouldBlur ? 'blur-2xl scale-110 brightness-50' : ''
-                    }`}
-                  />
+                  <button
+                    type="button"
+                    disabled={shouldBlur}
+                    onClick={() => openLightbox(mediaList.length ? mediaList : [coverUrl], 0)}
+                    className="block w-full h-full relative group focus:outline-none"
+                  >
+                    <img
+                      src={coverUrl}
+                      alt={post.title}
+                      className={`w-full h-full object-cover transition duration-500 ${
+                        shouldBlur
+                          ? 'blur-2xl scale-110 brightness-50'
+                          : 'group-hover:scale-[1.02] cursor-zoom-in'
+                      }`}
+                    />
+                    {!shouldBlur && (
+                      <span className="absolute bottom-3 right-3 bg-black/70 border border-white/10 text-white text-[10px] font-bold px-2.5 py-1 rounded-full">
+                        {mediaList.length > 1
+                          ? `⛶ Ver álbum (${mediaList.length}) • Arraste`
+                          : '⛶ Tela inteira'}
+                      </span>
+                    )}
+                  </button>
 
                   {isBlockedVip && (
                     <div className="absolute inset-0 flex flex-col items-center justify-center p-6 text-center bg-black/75 backdrop-blur-md">
@@ -980,45 +1234,192 @@ export default function CreatorFeed({ user }: CreatorFeedProps) {
                   )}
                 </div>
 
-                <div className="p-3.5 border-t border-neutral-800 flex items-center justify-between text-xs">
-                  <div className="flex items-center gap-4">
-                    <button
-                      type="button"
-                      onClick={() => handleToggleLike(post.id)}
-                      className={`flex items-center gap-1 transition font-semibold ${
-                        isLiked ? 'text-pink-500' : 'text-neutral-300 hover:text-pink-500'
-                      }`}
-                    >
-                      <span>{isLiked ? '❤️' : '🤍'}</span>
-                      <span>Curtir</span>
-                      {postLikesCount > 0 && <span>({postLikesCount})</span>}
-                    </button>
+                {/* Ações + Comentários Inline Logo Abaixo da Foto (sem popup) */}
+                <div className="p-3.5 border-t border-neutral-800 space-y-3 text-xs">
+                  <div className="flex items-center justify-between">
+                    <div className="flex items-center gap-4">
+                      <button
+                        type="button"
+                        onClick={() => handleToggleLike(post.id)}
+                        className={`flex items-center gap-1 transition font-semibold ${
+                          isLiked ? 'text-pink-500' : 'text-neutral-300 hover:text-pink-500'
+                        }`}
+                      >
+                        <span>{isLiked ? '❤️' : '🤍'}</span>
+                        <span>Curtir</span>
+                        {postLikesCount > 0 && <span>({postLikesCount})</span>}
+                      </button>
+
+                      <span className="flex items-center gap-1 text-neutral-400 font-semibold">
+                        <span>💬</span>
+                        <span>{postComments.length}</span>
+                      </span>
+                    </div>
 
                     <button
                       type="button"
-                      onClick={() => setActiveCommentPost(post)}
-                      className="flex items-center gap-1 text-neutral-300 hover:text-purple-400 transition font-semibold"
+                      onClick={() => setIsGiftModalOpen(true)}
+                      className="flex items-center gap-1 text-yellow-400 bg-yellow-500/10 px-3 py-1.5 rounded-xl border border-yellow-500/20 hover:bg-yellow-500/20 transition font-bold"
                     >
-                      <span>💬</span>
-                      <span>Comentar</span>
-                      {postCommentsCount > 0 && <span>({postCommentsCount})</span>}
+                      <span>🎁</span>
+                      <span>Enviar Mimo</span>
                     </button>
                   </div>
 
-                  <button
-                    type="button"
-                    onClick={() => setIsGiftModalOpen(true)}
-                    className="flex items-center gap-1 text-yellow-400 bg-yellow-500/10 px-3 py-1.5 rounded-xl border border-yellow-500/20 hover:bg-yellow-500/20 transition font-bold"
-                  >
-                    <span>🎁</span>
-                    <span>Enviar Mimo</span>
-                  </button>
+                  {post.description && (
+                    <p className="text-xs text-neutral-300 leading-relaxed">{post.description}</p>
+                  )}
+
+                  {/* Lista de Comentários Direta Abaixo da Foto */}
+                  <div className="pt-2 border-t border-neutral-800/80 space-y-2">
+                    {postComments.length > 3 && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setExpandedComments((prev) => ({
+                            ...prev,
+                            [post.id]: !isCommentsExpanded
+                          }))
+                        }
+                        className="text-[11px] font-bold text-neutral-400 hover:text-white"
+                      >
+                        {isCommentsExpanded
+                          ? 'Ocultar comentários anteriores'
+                          : `Ver todos os ${postComments.length} comentários`}
+                      </button>
+                    )}
+
+                    {visibleComments.length === 0 ? (
+                      <p className="text-[11px] text-neutral-500">
+                        Seja o primeiro a comentar abaixo desta foto.
+                      </p>
+                    ) : (
+                      <div className="space-y-1.5">
+                        {visibleComments.map((c) => (
+                          <div
+                            key={c.id}
+                            className="bg-neutral-950/90 border border-neutral-800/80 rounded-xl px-3 py-1.5"
+                          >
+                            <span className="text-[11px] font-black text-pink-400 mr-1.5">
+                              {c.author_name}:
+                            </span>
+                            <span className="text-xs text-neutral-200">{c.content}</span>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+
+                    <form
+                      onSubmit={(e) => handleAddCommentInline(post.id, e)}
+                      className="flex items-center gap-2 pt-1"
+                    >
+                      <input
+                        type="text"
+                        placeholder="Comente abaixo desta foto..."
+                        value={commentInputs[post.id] || ''}
+                        onChange={(e) =>
+                          setCommentInputs((prev) => ({ ...prev, [post.id]: e.target.value }))
+                        }
+                        className="flex-1 bg-neutral-950 border border-neutral-800 rounded-xl px-3 py-2 text-xs text-white placeholder:text-neutral-500 focus:outline-none focus:border-pink-500"
+                      />
+                      <button
+                        type="submit"
+                        disabled={
+                          submittingCommentPostId === post.id ||
+                          !(commentInputs[post.id] || '').trim()
+                        }
+                        className="px-3.5 py-2 bg-gradient-to-r from-pink-600 to-purple-600 rounded-xl text-xs font-black disabled:opacity-50"
+                      >
+                        {submittingCommentPostId === post.id ? '...' : 'Enviar'}
+                      </button>
+                    </form>
+                  </div>
                 </div>
               </article>
             );
           })
         )}
       </main>
+
+      {/* Lightbox Tela Cheia com Arraste Lateral (Touch e Mouse) para Álbuns */}
+      {lightboxMedia && (
+        <div
+          className="fixed inset-0 z-50 bg-black/95 flex flex-col items-center justify-center select-none"
+          onTouchStart={(e) => handleDragStart(e.touches[0].clientX)}
+          onTouchEnd={(e) => handleDragEnd(e.changedTouches[0].clientX)}
+          onMouseDown={(e) => handleDragStart(e.clientX)}
+          onMouseUp={(e) => handleDragEnd(e.clientX)}
+        >
+          <div className="absolute top-4 left-4 right-4 flex items-center justify-between z-10">
+            <span className="text-xs font-bold bg-neutral-900/90 border border-neutral-700 px-3 py-1.5 rounded-full text-white">
+              {lightboxIndex + 1} / {lightboxMedia.length}
+              {lightboxMedia.length > 1 ? ' • Arraste para o lado' : ''}
+            </span>
+            <button
+              type="button"
+              onClick={() => setLightboxMedia(null)}
+              className="px-4 py-1.5 rounded-full bg-neutral-900 border border-neutral-700 text-xs font-black text-white hover:bg-neutral-800"
+            >
+              ✕ Fechar
+            </button>
+          </div>
+
+          {lightboxMedia.length > 1 && (
+            <>
+              <button
+                type="button"
+                onClick={() =>
+                  setLightboxIndex(
+                    (prev) => (prev - 1 + lightboxMedia.length) % lightboxMedia.length
+                  )
+                }
+                className="hidden sm:flex absolute left-4 top-1/2 -translate-y-1/2 w-10 h-10 rounded-full bg-neutral-900/90 border border-neutral-700 items-center justify-center text-white font-black hover:bg-neutral-800"
+              >
+                ‹
+              </button>
+              <button
+                type="button"
+                onClick={() => setLightboxIndex((prev) => (prev + 1) % lightboxMedia.length)}
+                className="hidden sm:flex absolute right-4 top-1/2 -translate-y-1/2 w-10 h-10 rounded-full bg-neutral-900/90 border border-neutral-700 items-center justify-center text-white font-black hover:bg-neutral-800"
+              >
+                ›
+              </button>
+            </>
+          )}
+
+          <img
+            src={lightboxMedia[lightboxIndex]}
+            alt={`Foto ${lightboxIndex + 1}`}
+            draggable={false}
+            className="max-h-[88vh] max-w-[94vw] object-contain"
+          />
+        </div>
+      )}
+
+      {/* Modal de Cadastro Obrigatório para comprar Tokens */}
+      {authRequiredMessage && (
+        <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="bg-neutral-900 border border-neutral-800 rounded-3xl max-w-sm w-full p-6 shadow-2xl text-center space-y-4">
+            <h3 className="text-base font-black text-white">Cadastro Gratuito Necessário</h3>
+            <p className="text-xs text-neutral-300 leading-relaxed">{authRequiredMessage}</p>
+            <div className="flex flex-col gap-2">
+              <Link
+                href="/signin"
+                className="w-full py-2.5 bg-gradient-to-r from-pink-600 to-purple-600 rounded-xl text-xs font-black text-white"
+              >
+                Cadastrar Grátis / Entrar
+              </Link>
+              <button
+                type="button"
+                onClick={() => setAuthRequiredMessage(null)}
+                className="w-full py-2 bg-neutral-800 rounded-xl text-xs font-bold text-neutral-300"
+              >
+                Voltar para o Feed
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {isGiftModalOpen && (
         <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4">
@@ -1059,7 +1460,7 @@ export default function CreatorFeed({ user }: CreatorFeedProps) {
               type="button"
               onClick={() => {
                 setIsGiftModalOpen(false);
-                setIsTokensModalOpen(true);
+                handleOpenTokensPurchase();
               }}
               className="w-full py-2 bg-neutral-800 hover:bg-neutral-700 rounded-xl text-xs font-bold text-neutral-200"
             >
@@ -1069,75 +1470,7 @@ export default function CreatorFeed({ user }: CreatorFeedProps) {
         </div>
       )}
 
-      {activeCommentPost && (
-        <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="bg-neutral-900 border border-neutral-800 rounded-3xl max-w-md w-full p-5 shadow-2xl space-y-4">
-            <div className="flex items-center justify-between border-b border-neutral-800 pb-3">
-              <div>
-                <h3 className="text-sm font-black text-white">
-                  💬 Comentários — {activeCommentPost.title}
-                </h3>
-                <p className="text-[11px] text-neutral-400">
-                  {(commentsByPost[activeCommentPost.id] || []).length} comentário(s)
-                </p>
-              </div>
-              <button
-                type="button"
-                onClick={() => setActiveCommentPost(null)}
-                className="text-neutral-400 hover:text-white text-sm font-bold"
-              >
-                ✕
-              </button>
-            </div>
-
-            <div className="max-h-60 overflow-y-auto space-y-2.5 pr-1">
-              {(commentsByPost[activeCommentPost.id] || []).length === 0 ? (
-                <p className="text-xs text-neutral-500 py-6 text-center">
-                  Seja o primeiro a comentar nesta publicação.
-                </p>
-              ) : (
-                (commentsByPost[activeCommentPost.id] || []).map((c) => (
-                  <div
-                    key={c.id}
-                    className="bg-neutral-950 border border-neutral-800 rounded-2xl p-3"
-                  >
-                    <p className="text-[11px] font-black text-pink-400">{c.author_name}</p>
-                    <p className="text-xs text-neutral-200 mt-0.5">{c.content}</p>
-                  </div>
-                ))
-              )}
-            </div>
-
-            <form onSubmit={handleAddComment} className="space-y-2.5 border-t border-neutral-800 pt-3">
-              <input
-                type="text"
-                placeholder="Seu nome ou apelido"
-                value={commentAuthor}
-                onChange={(e) => setCommentAuthor(e.target.value)}
-                className="w-full bg-neutral-950 border border-neutral-800 rounded-xl px-3 py-2 text-xs text-white"
-              />
-              <div className="flex gap-2">
-                <input
-                  type="text"
-                  placeholder="Escreva um comentário..."
-                  value={commentText}
-                  onChange={(e) => setCommentText(e.target.value)}
-                  className="flex-1 bg-neutral-950 border border-neutral-800 rounded-xl px-3 py-2 text-xs text-white"
-                />
-                <button
-                  type="submit"
-                  disabled={submittingComment || !commentText.trim()}
-                  className="px-4 py-2 bg-gradient-to-r from-pink-600 to-purple-600 rounded-xl text-xs font-black disabled:opacity-50"
-                >
-                  {submittingComment ? '...' : 'Enviar'}
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
-      )}
-
-      {isTokensModalOpen && (
+      {isTokensModalOpen && currentUser && (
         <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4">
           <div className="bg-neutral-900 border border-neutral-800 rounded-3xl max-w-sm w-full p-6 shadow-2xl">
             <div className="flex justify-between items-center mb-3">
