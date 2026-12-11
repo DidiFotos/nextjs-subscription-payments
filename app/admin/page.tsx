@@ -2253,4 +2253,1762 @@ export default function AdminPage() {
                     Origem aproximada, página atual e tempo de permanência de quem está navegando
                   </p>
                 </div>
-                <span className="text-xs font-bold text-green-400 bg-green-500/10 border border-green-500/30 px-3 py-1
+                <span className="text-xs font-bold text-green-400 bg-green-500/10 border border-green-500/30 px-3 py-1 rounded-full">
+                  {liveSessions.length} sessão(ões) rastreada(s)
+                </span>
+              </div>
+
+              <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+                <div className="relative h-56 rounded-2xl bg-neutral-950 border border-neutral-800 overflow-hidden flex items-center justify-center">
+                  <svg viewBox="0 0 200 100" className="w-full h-full opacity-50">
+                    <ellipse
+                      cx="100"
+                      cy="50"
+                      rx="92"
+                      ry="44"
+                      fill="none"
+                      stroke="#52525b"
+                      strokeWidth="0.9"
+                    />
+                    <line x1="8" y1="50" x2="192" y2="50" stroke="#27272a" strokeWidth="0.6" />
+                    <line x1="100" y1="6" x2="100" y2="94" stroke="#27272a" strokeWidth="0.6" />
+                    <ellipse
+                      cx="100"
+                      cy="50"
+                      rx="56"
+                      ry="44"
+                      fill="none"
+                      stroke="#27272a"
+                      strokeWidth="0.5"
+                    />
+                    <ellipse
+                      cx="100"
+                      cy="50"
+                      rx="26"
+                      ry="44"
+                      fill="none"
+                      stroke="#27272a"
+                      strokeWidth="0.5"
+                    />
+                  </svg>
+
+                  {liveSessions.map((sess, idx) => {
+                    const pt = projectToMap(sess.latitude, sess.longitude, idx);
+                    return (
+                      <div
+                        key={sess.session_id}
+                        style={{ left: `${pt.x}%`, top: `${pt.y}%` }}
+                        title={`${sess.visitor_label} • ${sess.city || 'Local'} • ${formatDuration(
+                          sess.started_at
+                        )}`}
+                        className="absolute -translate-x-1/2 -translate-y-1/2"
+                      >
+                        <span className="block w-3 h-3 rounded-full bg-pink-500 ring-4 ring-pink-500/30 animate-pulse" />
+                      </div>
+                    );
+                  })}
+                </div>
+
+                <div className="bg-neutral-950 border border-neutral-800 rounded-2xl p-3 space-y-2 max-h-56 overflow-y-auto">
+                  {liveSessions.length === 0 ? (
+                    <p className="text-xs text-neutral-500 py-8 text-center">
+                      Nenhuma sessão ativa registrada ainda. Abra o feed em outra aba e aguarde alguns segundos.
+                    </p>
+                  ) : (
+                    liveSessions.map((sess) => (
+                      <div
+                        key={sess.session_id}
+                        className="flex items-center justify-between gap-2 bg-neutral-900/90 border border-neutral-800 rounded-xl px-3 py-2 text-xs"
+                      >
+                        <div className="min-w-0">
+                          <p className="font-bold text-white truncate">
+                            📍 {sess.city || 'Localização'}
+                            {sess.country ? ` (${sess.country})` : ''}
+                          </p>
+                          <p className="text-[11px] text-neutral-400 truncate">
+                            {sess.visitor_label} • Página: {sess.page_path}
+                          </p>
+                        </div>
+                        <span className="text-[11px] font-black text-cyan-400 shrink-0">
+                          ⏱ {formatDuration(sess.started_at)}
+                        </span>
+                      </div>
+                    ))
+                  )}
+                </div>
+              </div>
+            </div>
+
+            <div className="bg-neutral-900 border border-neutral-800 rounded-3xl p-5 flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <h2 className="text-sm font-black text-white">Ações Rápidas de Gestão</h2>
+                <p className="text-xs text-neutral-400">
+                  Acesse direto a gestão de membros, layout, live ou criação de álbuns.
+                </p>
+              </div>
+              <div className="flex flex-wrap gap-2">
+                <button
+                  type="button"
+                  onClick={() => setActiveTab('live')}
+                  className="px-3.5 py-2 bg-red-600/20 hover:bg-red-600/30 border border-red-500/40 text-red-300 rounded-xl text-xs font-bold"
+                >
+                  📡 Abrir Live
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setActiveTab('members')}
+                  className="px-3.5 py-2 bg-neutral-800 hover:bg-neutral-700 rounded-xl text-xs font-bold"
+                >
+                  👥 Gerenciar Membros
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setActiveTab('layout')}
+                  className="px-3.5 py-2 bg-neutral-800 hover:bg-neutral-700 rounded-xl text-xs font-bold"
+                >
+                  🎨 Editar Layout
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setActiveTab('posts')}
+                  className="px-3.5 py-2 bg-gradient-to-r from-pink-600 to-purple-600 rounded-xl text-xs font-black"
+                >
+                  ➕ Novo Post / Álbum
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {activeTab === 'members' && (
+          <div className="space-y-6">
+            <div className="bg-neutral-900 border border-neutral-800 rounded-3xl p-4 space-y-3">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <input
+                  type="text"
+                  placeholder="Buscar membro por e-mail, nome ou ID..."
+                  value={memberSearch}
+                  onChange={(e) => setMemberSearch(e.target.value)}
+                  className="flex-1 bg-neutral-950 border border-neutral-800 rounded-xl px-3.5 py-2.5 text-xs text-white"
+                />
+                <button
+                  type="button"
+                  onClick={fetchMembersAndStats}
+                  className="text-xs text-neutral-300 hover:text-white bg-neutral-950 border border-neutral-800 px-3.5 py-2.5 rounded-xl font-bold shrink-0"
+                >
+                  ↻ Atualizar Membros
+                </button>
+              </div>
+
+              <div className="flex flex-wrap gap-1.5">
+                {[
+                  { id: 'all', label: `Todos (${members.length})` },
+                  { id: 'vip', label: `VIP (${vipMembersCount})` },
+                  { id: 'free', label: `Free (${members.length - vipMembersCount})` },
+                  { id: 'blocked', label: `Bloqueados (${blockedMembersCount})` }
+                ].map((f) => (
+                  <button
+                    key={f.id}
+                    type="button"
+                    onClick={() => setMemberFilter(f.id as any)}
+                    className={`px-3 py-1.5 rounded-xl text-xs font-bold transition ${
+                      memberFilter === f.id
+                        ? 'bg-pink-600 text-white'
+                        : 'bg-neutral-950 text-neutral-400 hover:text-white'
+                    }`}
+                  >
+                    {f.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {loadingMembers ? (
+              <div className="bg-neutral-900 border border-neutral-800 rounded-3xl p-6 text-xs text-neutral-400">
+                Carregando membros...
+              </div>
+            ) : filteredMembers.length === 0 ? (
+              <div className="bg-neutral-900 border border-neutral-800 rounded-3xl p-6 text-xs text-neutral-400">
+                Nenhum membro encontrado para esse filtro.
+              </div>
+            ) : (
+              <div className="space-y-3">
+                {filteredMembers.map((member) => {
+                  const draftTokens = tokenAdjustMap[member.id] ?? member.tokens_balance;
+                  return (
+                    <div
+                      key={member.id}
+                      className="bg-neutral-900 border border-neutral-800 rounded-3xl p-4 flex flex-col lg:flex-row lg:items-center justify-between gap-4"
+                    >
+                      <div className="min-w-0">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="text-xs font-black text-white truncate">
+                            {member.email || member.full_name || member.id}
+                          </span>
+                          <span
+                            className={`text-[10px] font-extrabold px-2 py-0.5 rounded-full ${
+                              member.role === 'vip'
+                                ? 'bg-pink-500/20 text-pink-300 border border-pink-500/30'
+                                : 'bg-neutral-800 text-neutral-300'
+                            }`}
+                          >
+                            {member.role === 'vip' ? '👑 VIP' : 'FREE'}
+                          </span>
+                          {member.is_blocked && (
+                            <span className="text-[10px] font-extrabold px-2 py-0.5 rounded-full bg-red-500/20 text-red-300 border border-red-500/30">
+                              🚫 BLOQUEADO
+                            </span>
+                          )}
+                        </div>
+                        <p className="text-[11px] text-neutral-500 mt-0.5 truncate">
+                          ID: {member.id} • Saldo atual: {member.tokens_balance} tokens
+                        </p>
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() => handleToggleMemberRole(member)}
+                          className="px-3 py-1.5 rounded-xl text-xs font-bold bg-purple-600/20 hover:bg-purple-600/30 text-purple-200 border border-purple-500/30"
+                        >
+                          {member.role === 'vip' ? 'Tornar Free' : 'Ativar VIP'}
+                        </button>
+
+                        <div className="flex items-center gap-1 bg-neutral-950 border border-neutral-800 rounded-xl p-1">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              handleSaveMemberTokens(
+                                member,
+                                Math.max(0, member.tokens_balance - 10)
+                              )
+                            }
+                            className="px-2 py-1 text-xs font-bold text-neutral-300 hover:text-white bg-neutral-900 rounded-lg"
+                          >
+                            -10
+                          </button>
+                          <input
+                            type="number"
+                            min="0"
+                            value={draftTokens}
+                            onChange={(e) =>
+                              setTokenAdjustMap((prev) => ({
+                                ...prev,
+                                [member.id]: Number(e.target.value)
+                              }))
+                            }
+                            className="w-16 bg-neutral-900 border border-neutral-800 rounded-lg px-2 py-1 text-xs font-bold text-yellow-400 text-center"
+                          />
+                          <button
+                            type="button"
+                            onClick={() =>
+                              handleSaveMemberTokens(member, member.tokens_balance + 10)
+                            }
+                            className="px-2 py-1 text-xs font-bold text-yellow-300 hover:text-yellow-200 bg-neutral-900 rounded-lg"
+                          >
+                            +10
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleSaveMemberTokens(member)}
+                            className="px-2.5 py-1 text-xs font-black bg-yellow-500 text-black rounded-lg"
+                          >
+                            Salvar
+                          </button>
+                        </div>
+
+                        <button
+                          type="button"
+                          onClick={() => handleToggleMemberBlocked(member)}
+                          className={`px-3 py-1.5 rounded-xl text-xs font-bold border transition ${
+                            member.is_blocked
+                              ? 'bg-green-600/20 hover:bg-green-600/30 text-green-300 border-green-500/30'
+                              : 'bg-red-500/15 hover:bg-red-500/25 text-red-300 border-red-500/30'
+                          }`}
+                        >
+                          {member.is_blocked ? 'Desbloquear' : 'Bloquear'}
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        )}
+
+        {activeTab === 'posts' && (
+          <form
+            onSubmit={handleSavePost}
+            className="bg-neutral-900 border border-neutral-800 rounded-3xl p-6 space-y-4"
+          >
+            <h2 className="text-base font-black">Novo Post ou Álbum</h2>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <div>
+                <label className="block text-xs font-bold text-neutral-300 mb-1">
+                  Título do Post / Álbum
+                </label>
+                <input
+                  type="text"
+                  placeholder="Ex: Ensaio Completo Praia"
+                  value={title}
+                  onChange={(e) => setTitle(e.target.value)}
+                  className="w-full bg-neutral-950 border border-neutral-800 rounded-xl px-3.5 py-2.5 text-xs text-white"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-bold text-neutral-300 mb-1">
+                  Descrição / Legenda
+                </label>
+                <input
+                  type="text"
+                  placeholder="Detalhes do álbum ou prévia..."
+                  value={description}
+                  onChange={(e) => setDescription(e.target.value)}
+                  className="w-full bg-neutral-950 border border-neutral-800 rounded-xl px-3.5 py-2.5 text-xs text-white"
+                />
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <div>
+                <label className="block text-xs font-bold text-green-400 mb-1">
+                  Valor do Álbum Completo (R$)
+                </label>
+                <input
+                  type="text"
+                  value={albumPrice}
+                  onChange={(e) => setAlbumPrice(e.target.value)}
+                  className="w-full bg-neutral-950 border border-neutral-800 rounded-xl px-3.5 py-2.5 text-xs text-white"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-bold text-yellow-400 mb-1">
+                  Custo em Tokens (desbloqueio / foto secreta)
+                </label>
+                <input
+                  type="number"
+                  value={tokenPrice}
+                  onChange={(e) => setTokenPrice(e.target.value)}
+                  className="w-full bg-neutral-950 border border-neutral-800 rounded-xl px-3.5 py-2.5 text-xs text-white"
+                />
+              </div>
+            </div>
+
+            <div className="bg-neutral-950 border border-dashed border-neutral-700 rounded-2xl p-4">
+              <label className="block text-xs font-bold text-pink-400 mb-2">
+                📱💻 Enviar Fotos / Vídeos do PC ou Celular (até {MAX_FILE_SIZE_MB}MB por arquivo)
+              </label>
+              <input
+                type="file"
+                accept="image/*,video/*"
+                multiple
+                onChange={handleCreateUpload}
+                disabled={uploading}
+                className="block w-full text-xs text-neutral-300 file:mr-3 file:py-2 file:px-3.5 file:rounded-xl file:border-0 file:text-xs file:font-bold file:bg-pink-600 file:text-white hover:file:bg-pink-500 cursor-pointer"
+              />
+              {uploading && (
+                <p className="text-xs text-yellow-400 mt-2">Enviando mídia para o Storage...</p>
+              )}
+            </div>
+
+            {albumPhotos.length > 0 && (
+              <div className="bg-neutral-950 border border-neutral-800 rounded-2xl p-4 space-y-2.5">
+                <p className="text-xs font-black text-white">
+                  ↕️ Sequência do Álbum ({albumPhotos.length} mídias) — defina ordem, capa e álbum completo
+                </p>
+                {albumPhotos.map((photo, idx) => (
+                  <div
+                    key={photo.id}
+                    className="flex flex-wrap items-center justify-between gap-2 bg-neutral-900 border border-neutral-800 rounded-xl p-2"
+                  >
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <span className="text-[11px] font-black text-neutral-400 w-5">
+                        #{idx + 1}
+                      </span>
+                      <img
+                        src={photo.media_url}
+                        alt={`Mídia ${idx + 1}`}
+                        className="w-12 h-12 rounded-lg object-cover shrink-0"
+                      />
+                      <div className="flex flex-wrap items-center gap-3 text-[11px] font-bold">
+                        <label className="flex items-center gap-1.5 text-neutral-200 cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={photo.included_in_full_album}
+                            onChange={() => toggleDraftInclude(photo.id)}
+                            className="accent-pink-500"
+                          />
+                          Álbum completo
+                        </label>
+                        <button
+                          type="button"
+                          onClick={() => setCoverUrl(photo.media_url)}
+                          className={`px-2 py-0.5 rounded-md border text-[10px] ${
+                            coverUrl === photo.media_url
+                              ? 'bg-pink-600/25 border-pink-500 text-pink-300'
+                              : 'bg-neutral-800 border-neutral-700 text-neutral-400'
+                          }`}
+                        >
+                          {coverUrl === photo.media_url ? '★ Capa' : 'Definir Capa'}
+                        </button>
+                      </div>
+                    </div>
+
+                    <div className="flex items-center gap-1 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => moveDraftPhoto(idx, 'up')}
+                        disabled={idx === 0}
+                        className="px-2 py-1 text-xs bg-neutral-800 hover:bg-neutral-700 disabled:opacity-30 rounded-lg"
+                      >
+                        ↑
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => moveDraftPhoto(idx, 'down')}
+                        disabled={idx === albumPhotos.length - 1}
+                        className="px-2 py-1 text-xs bg-neutral-800 hover:bg-neutral-700 disabled:opacity-30 rounded-lg"
+                      >
+                        ↓
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => removeDraftPhoto(photo.id)}
+                        className="px-2 py-1 text-xs bg-red-500/15 text-red-400 hover:bg-red-500/25 rounded-lg"
+                      >
+                        ✕
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+
+            <div className="flex flex-wrap gap-4 pt-1 text-xs font-bold">
+              <label className="flex items-center gap-2 text-purple-400 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={isAlbum}
+                  onChange={(e) => setIsAlbum(e.target.checked)}
+                  className="accent-purple-500"
+                />
+                Álbum Completo
+              </label>
+              <label className="flex items-center gap-2 text-pink-400 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={isVip}
+                  onChange={(e) => setIsVip(e.target.checked)}
+                  className="accent-pink-500"
+                />
+                Conteúdo VIP
+              </label>
+              <label className="flex items-center gap-2 text-yellow-400 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={isSecret}
+                  onChange={(e) => setIsSecret(e.target.checked)}
+                  className="accent-yellow-500"
+                />
+                Foto Secreta
+              </label>
+              <label className="flex items-center gap-2 text-cyan-400 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={forceBlur}
+                  onChange={(e) => setForceBlur(e.target.checked)}
+                  className="accent-cyan-500"
+                />
+                Aplicar Blur / Desfoque
+              </label>
+              <label className="flex items-center gap-2 text-green-400 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={isPublished}
+                  onChange={(e) => setIsPublished(e.target.checked)}
+                  className="accent-green-500"
+                />
+                Publicado no Feed
+              </label>
+            </div>
+
+            <button
+              type="submit"
+              disabled={saving || uploading}
+              className="w-full py-3 bg-gradient-to-r from-pink-600 to-purple-600 rounded-xl text-xs font-black hover:opacity-90 transition disabled:opacity-50"
+            >
+              {saving ? 'Salvando...' : 'Publicar no Feed'}
+            </button>
+          </form>
+        )}
+
+        {activeTab === 'feed_manager' && (
+          <div className="space-y-6">
+            <div className="bg-neutral-900 border border-neutral-800 rounded-2xl p-4 space-y-3">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div className="flex-1">
+                  <label className="block text-xs font-black text-pink-400 mb-1.5">
+                    🎯 Escolher Álbum ou Post para Editar
+                  </label>
+                  <select
+                    value={selectedAlbumId}
+                    onChange={(e) => handleSelectAlbumToEdit(e.target.value)}
+                    className="w-full bg-neutral-950 border border-neutral-800 rounded-xl px-3.5 py-2.5 text-xs font-bold text-white focus:outline-none focus:border-pink-500"
+                  >
+                    <option value="">Selecione um álbum ou post na lista...</option>
+                    {posts.map((p) => (
+                      <option key={p.id} value={p.id}>
+                        {p.is_album ? '📁 Álbum' : '🖼️ Post'} — {p.title} (R${' '}
+                        {Number(p.album_price || 0).toFixed(2).replace('.', ',')} •{' '}
+                        {p.token_price || 0} tokens)
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={fetchPosts}
+                  className="text-xs text-neutral-300 hover:text-white bg-neutral-950 border border-neutral-800 px-3.5 py-2.5 rounded-xl font-bold self-start sm:self-end"
+                >
+                  ↻ Atualizar Lista
+                </button>
+              </div>
+
+              <div className="flex flex-wrap gap-1.5 pt-1">
+                {[
+                  { id: 'all', label: 'Todos' },
+                  { id: 'albums', label: 'Álbuns' },
+                  { id: 'vip', label: 'VIP' },
+                  { id: 'secret', label: 'Secretas' },
+                  { id: 'blur', label: 'Com Blur' }
+                ].map((f) => (
+                  <button
+                    key={f.id}
+                    type="button"
+                    onClick={() => setFilterMode(f.id as any)}
+                    className={`px-3 py-1.5 rounded-xl text-xs font-bold transition ${
+                      filterMode === f.id
+                        ? 'bg-pink-600 text-white'
+                        : 'bg-neutral-950 text-neutral-400 hover:text-white'
+                    }`}
+                  >
+                    {f.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {editingPost && (
+              <form
+                onSubmit={handleSaveEditedPost}
+                className="bg-neutral-900 border-2 border-pink-500/40 rounded-3xl p-6 space-y-4"
+              >
+                <div className="flex items-center justify-between">
+                  <h2 className="text-base font-black text-pink-400">
+                    ✏️ Editando: {editingPost.title}
+                  </h2>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setEditingPost(null);
+                      setSelectedAlbumId('');
+                    }}
+                    className="text-xs text-neutral-400 hover:text-white font-bold"
+                  >
+                    Fechar editor ✕
+                  </button>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                  <div>
+                    <label className="block text-xs font-bold text-neutral-300 mb-1">Título</label>
+                    <input
+                      type="text"
+                      value={editingPost.title}
+                      onChange={(e) =>
+                        setEditingPost((prev) => (prev ? { ...prev, title: e.target.value } : null))
+                      }
+                      className="w-full bg-neutral-950 border border-neutral-800 rounded-xl px-3 py-2 text-xs text-white"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-bold text-neutral-300 mb-1">
+                      Descrição
+                    </label>
+                    <input
+                      type="text"
+                      value={editingPost.description || ''}
+                      onChange={(e) =>
+                        setEditingPost((prev) =>
+                          prev ? { ...prev, description: e.target.value } : null
+                        )
+                      }
+                      className="w-full bg-neutral-950 border border-neutral-800 rounded-xl px-3 py-2 text-xs text-white"
+                    />
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                  <div>
+                    <label className="block text-xs font-bold text-green-400 mb-1">
+                      Valor do Álbum (R$)
+                    </label>
+                    <input
+                      type="number"
+                      step="0.01"
+                      value={editingPost.album_price}
+                      onChange={(e) =>
+                        setEditingPost((prev) =>
+                          prev ? { ...prev, album_price: Number(e.target.value) } : null
+                        )
+                      }
+                      className="w-full bg-neutral-950 border border-neutral-800 rounded-xl px-3 py-2 text-xs text-white"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-bold text-yellow-400 mb-1">
+                      Custo em Tokens
+                    </label>
+                    <input
+                      type="number"
+                      value={editingPost.token_price}
+                      onChange={(e) =>
+                        setEditingPost((prev) =>
+                          prev ? { ...prev, token_price: Number(e.target.value) } : null
+                        )
+                      }
+                      className="w-full bg-neutral-950 border border-neutral-800 rounded-xl px-3 py-2 text-xs text-white"
+                    />
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap gap-4 text-xs font-bold">
+                  <label className="flex items-center gap-1.5 text-cyan-400 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={Boolean(editingPost.force_blur)}
+                      onChange={(e) =>
+                        setEditingPost((prev) =>
+                          prev ? { ...prev, force_blur: e.target.checked } : null
+                        )
+                      }
+                      className="accent-cyan-500"
+                    />
+                    Deixar com Blur
+                  </label>
+                  <label className="flex items-center gap-1.5 text-purple-400 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={editingPost.is_album}
+                      onChange={(e) =>
+                        setEditingPost((prev) =>
+                          prev ? { ...prev, is_album: e.target.checked } : null
+                        )
+                      }
+                      className="accent-purple-500"
+                    />
+                    Álbum Completo
+                  </label>
+                  <label className="flex items-center gap-1.5 text-pink-400 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={editingPost.is_vip}
+                      onChange={(e) =>
+                        setEditingPost((prev) =>
+                          prev ? { ...prev, is_vip: e.target.checked } : null
+                        )
+                      }
+                      className="accent-pink-500"
+                    />
+                    VIP
+                  </label>
+                  <label className="flex items-center gap-1.5 text-yellow-400 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={editingPost.is_secret}
+                      onChange={(e) =>
+                        setEditingPost((prev) =>
+                          prev ? { ...prev, is_secret: e.target.checked } : null
+                        )
+                      }
+                      className="accent-yellow-500"
+                    />
+                    Foto Secreta
+                  </label>
+                  <label className="flex items-center gap-1.5 text-green-400 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={editingPost.is_published}
+                      onChange={(e) =>
+                        setEditingPost((prev) =>
+                          prev ? { ...prev, is_published: e.target.checked } : null
+                        )
+                      }
+                      className="accent-green-500"
+                    />
+                    Publicado
+                  </label>
+                </div>
+
+                <div className="bg-neutral-950 border border-neutral-800 rounded-2xl p-4 space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="text-xs font-black text-white">
+                      Fotos do Álbum ({editingItems.length})
+                    </span>
+                    <label className="text-xs bg-pink-600 hover:bg-pink-500 text-white font-bold px-3 py-1.5 rounded-xl cursor-pointer">
+                      + Adicionar do PC/Celular
+                      <input
+                        type="file"
+                        accept="image/*,video/*"
+                        multiple
+                        onChange={handleEditUploadMore}
+                        className="hidden"
+                      />
+                    </label>
+                  </div>
+
+                  {loadingItems ? (
+                    <p className="text-xs text-neutral-400">Carregando fotos do álbum...</p>
+                  ) : (
+                    editingItems.map((item, idx) => (
+                      <div
+                        key={item.id}
+                        className="flex flex-wrap items-center justify-between gap-2 bg-neutral-900 border border-neutral-800 rounded-xl p-2"
+                      >
+                        <div className="flex items-center gap-2.5">
+                          <span className="text-[11px] font-black text-neutral-400 w-5">
+                            #{idx + 1}
+                          </span>
+                          <img
+                            src={item.media_url}
+                            alt={`Item ${idx + 1}`}
+                            className="w-11 h-11 rounded-lg object-cover"
+                          />
+                          <label className="flex items-center gap-1.5 text-[11px] font-bold text-neutral-200 cursor-pointer">
+                            <input
+                              type="checkbox"
+                              checked={item.included_in_full_album}
+                              onChange={() => toggleEditingItemFullAlbum(item.id)}
+                              className="accent-pink-500"
+                            />
+                            No Álbum Completo
+                          </label>
+                        </div>
+
+                        <div className="flex items-center gap-1">
+                          <button
+                            type="button"
+                            onClick={() => moveEditingItem(idx, 'up')}
+                            disabled={idx === 0}
+                            className="px-2 py-1 text-xs bg-neutral-800 disabled:opacity-30 rounded-lg"
+                          >
+                            ↑
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => moveEditingItem(idx, 'down')}
+                            disabled={idx === editingItems.length - 1}
+                            className="px-2 py-1 text-xs bg-neutral-800 disabled:opacity-30 rounded-lg"
+                          >
+                            ↓
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => removeEditingItem(item.id)}
+                            className="px-2 py-1 text-xs bg-red-500/15 text-red-400 rounded-lg"
+                          >
+                            ✕
+                          </button>
+                        </div>
+                      </div>
+                    ))
+                  )}
+                </div>
+
+                <div className="flex justify-end gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setEditingPost(null);
+                      setSelectedAlbumId('');
+                    }}
+                    className="px-4 py-2.5 bg-neutral-800 rounded-xl text-xs font-bold"
+                  >
+                    Cancelar
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={savingEdit || uploading}
+                    className="px-5 py-2.5 bg-gradient-to-r from-pink-600 to-purple-600 rounded-xl text-xs font-black disabled:opacity-50"
+                  >
+                    {savingEdit ? 'Salvando...' : 'Salvar Alterações'}
+                  </button>
+                </div>
+              </form>
+            )}
+
+            {loadingPosts ? (
+              <div className="bg-neutral-900 border border-neutral-800 rounded-3xl p-6 text-xs text-neutral-400">
+                Carregando publicações do feed...
+              </div>
+            ) : filteredPosts.length === 0 ? (
+              <div className="bg-neutral-900 border border-neutral-800 rounded-3xl p-6 text-xs text-neutral-400">
+                Nenhuma publicação encontrada nesse filtro.
+              </div>
+            ) : (
+              <div className="grid grid-cols-1 gap-4">
+                {filteredPosts.map((post) => {
+                  const hasBlur = Boolean(post.force_blur || post.is_vip || post.is_secret);
+                  return (
+                    <div
+                      key={post.id}
+                      className="bg-neutral-900 border border-neutral-800 rounded-3xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4"
+                    >
+                      <div className="flex items-center gap-3.5 min-w-0">
+                        <img
+                          src={post.media_url}
+                          alt={post.title}
+                          className={`w-16 h-16 rounded-2xl object-cover shrink-0 transition ${
+                            hasBlur ? 'blur-sm brightness-75' : ''
+                          }`}
+                        />
+                        <div className="min-w-0">
+                          <p className="text-sm font-black text-white truncate">{post.title}</p>
+                          <p className="text-xs text-neutral-400 mt-0.5">
+                            R$ {Number(post.album_price || 0).toFixed(2).replace('.', ',')} •{' '}
+                            {post.token_price || 0} tokens
+                          </p>
+                          <div className="flex flex-wrap gap-1.5 mt-2">
+                            {post.is_album && (
+                              <span className="text-[10px] font-bold bg-purple-500/15 text-purple-300 px-2 py-0.5 rounded-full">
+                                ÁLBUM
+                              </span>
+                            )}
+                            {post.is_vip && (
+                              <span className="text-[10px] font-bold bg-pink-500/15 text-pink-300 px-2 py-0.5 rounded-full">
+                                VIP
+                              </span>
+                            )}
+                            {post.is_secret && (
+                              <span className="text-[10px] font-bold bg-yellow-500/15 text-yellow-300 px-2 py-0.5 rounded-full">
+                                SECRETA
+                              </span>
+                            )}
+                            {post.force_blur && (
+                              <span className="text-[10px] font-bold bg-cyan-500/15 text-cyan-300 px-2 py-0.5 rounded-full">
+                                BLUR ATIVO
+                              </span>
+                            )}
+                            <span
+                              className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${
+                                post.is_published
+                                  ? 'bg-green-500/15 text-green-300'
+                                  : 'bg-neutral-800 text-neutral-400'
+                              }`}
+                            >
+                              {post.is_published ? 'PUBLICADO' : 'OCULTO'}
+                            </span>
+                          </div>
+                        </div>
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-2 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => handleQuickToggleField(post, 'force_blur')}
+                          className={`px-3 py-1.5 rounded-xl text-xs font-bold border transition ${
+                            post.force_blur
+                              ? 'bg-cyan-600/25 border-cyan-500 text-cyan-200'
+                              : 'bg-neutral-950 border-neutral-800 text-neutral-300 hover:bg-neutral-800'
+                          }`}
+                        >
+                          {post.force_blur ? 'Blur: Ligado' : 'Deixar Blur'}
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={() => openPostEditor(post)}
+                          className="px-3 py-1.5 rounded-xl text-xs font-bold bg-neutral-800 hover:bg-neutral-700 text-white transition"
+                        >
+                          Editar
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={() => handleDeletePost(post.id)}
+                          className="px-3 py-1.5 rounded-xl text-xs font-bold bg-red-500/15 hover:bg-red-500/25 text-red-400 transition"
+                        >
+                          Apagar
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        )}
+
+        {activeTab === 'layout' && (
+          <div className="space-y-6">
+            <form
+              onSubmit={handleSaveSiteAndVipSettings}
+              className="bg-neutral-900 border border-neutral-800 rounded-3xl p-6 space-y-5"
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h2 className="text-base font-black text-pink-400">
+                  🎨 Identidade, Avatar, Stories & Demos
+                </h2>
+                <button
+                  type="button"
+                  onClick={fetchTokenAndSiteConfig}
+                  className="text-xs text-neutral-300 hover:text-white bg-neutral-950 border border-neutral-800 px-3 py-1.5 rounded-xl font-bold"
+                >
+                  ↻ Recarregar
+                </button>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div>
+                  <label className="block text-xs font-bold text-neutral-300 mb-1">
+                    Nome do Site (Topo)
+                  </label>
+                  <input
+                    type="text"
+                    value={siteSettings.brand_name}
+                    onChange={(e) =>
+                      setSiteSettings((prev) => ({ ...prev, brand_name: e.target.value }))
+                    }
+                    className="w-full bg-neutral-950 border border-neutral-800 rounded-xl px-3.5 py-2 text-xs text-white"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-xs font-bold text-neutral-300 mb-1">
+                    Nome do Criador no Feed
+                  </label>
+                  <input
+                    type="text"
+                    value={siteSettings.creator_handle}
+                    onChange={(e) =>
+                      setSiteSettings((prev) => ({ ...prev, creator_handle: e.target.value }))
+                    }
+                    className="w-full bg-neutral-950 border border-neutral-800 rounded-xl px-3.5 py-2 text-xs text-white"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-xs font-bold text-neutral-300 mb-1">
+                  Bio / Subtítulo Padrão do Feed
+                </label>
+                <input
+                  type="text"
+                  value={siteSettings.bio_text}
+                  onChange={(e) =>
+                    setSiteSettings((prev) => ({ ...prev, bio_text: e.target.value }))
+                  }
+                  className="w-full bg-neutral-950 border border-neutral-800 rounded-xl px-3.5 py-2 text-xs text-white"
+                />
+              </div>
+
+              <div className="bg-neutral-950 border border-neutral-800 rounded-2xl p-4 space-y-3">
+                <label className="block text-xs font-black text-white">
+                  🖼️ Foto de Avatar do Criador no Feed
+                </label>
+                <div className="flex flex-wrap items-center gap-4">
+                  <img
+                    src={siteSettings.avatar_url || DEFAULT_SITE_SETTINGS.avatar_url}
+                    alt="Prévia Avatar"
+                    className="w-16 h-16 rounded-full object-cover border-2 border-pink-500/50 shrink-0"
+                  />
+                  <div className="flex-1 min-w-[220px] space-y-2">
+                    <input
+                      type="text"
+                      placeholder="URL da foto de avatar ou envie do dispositivo..."
+                      value={siteSettings.avatar_url}
+                      onChange={(e) =>
+                        setSiteSettings((prev) => ({ ...prev, avatar_url: e.target.value }))
+                      }
+                      className="w-full bg-neutral-900 border border-neutral-800 rounded-xl px-3 py-2 text-xs text-white"
+                    />
+                    <label className="inline-flex items-center gap-2 text-xs bg-pink-600 hover:bg-pink-500 text-white font-bold px-3 py-1.5 rounded-xl cursor-pointer">
+                      <span>📤 Enviar Avatar do PC/Celular</span>
+                      <input
+                        type="file"
+                        accept="image/*"
+                        onChange={handleAvatarUpload}
+                        disabled={uploading}
+                        className="hidden"
+                      />
+                    </label>
+                  </div>
+                </div>
+              </div>
+
+              <div className="bg-neutral-950 border border-neutral-800 rounded-2xl p-4 space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <label className="flex items-center gap-2 text-xs font-black text-white cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={siteSettings.show_stories}
+                      onChange={(e) =>
+                        setSiteSettings((prev) => ({ ...prev, show_stories: e.target.checked }))
+                      }
+                      className="accent-pink-500"
+                    />
+                    Exibir barra de Stories / Destaques no topo do Feed
+                  </label>
+
+                  <button
+                    type="button"
+                    onClick={handleAddStory}
+                    className="text-xs bg-neutral-800 hover:bg-neutral-700 text-white font-bold px-3 py-1.5 rounded-xl"
+                  >
+                    + Adicionar Destaque
+                  </button>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  {(siteSettings.stories_json || DEFAULT_STORIES).map((story, idx) => (
+                    <div
+                      key={story.id || idx}
+                      className="bg-neutral-900 border border-neutral-800 rounded-2xl p-3 flex items-center gap-3"
+                    >
+                      <img
+                        src={story.image}
+                        alt={story.label}
+                        className="w-12 h-12 rounded-full object-cover shrink-0 border border-pink-500/40"
+                      />
+                      <div className="flex-1 min-w-0 space-y-1.5">
+                        <input
+                          type="text"
+                          value={story.label}
+                          onChange={(e) =>
+                            setSiteSettings((prev) => {
+                              const next = [...prev.stories_json];
+                              next[idx] = { ...next[idx], label: e.target.value };
+                              return { ...prev, stories_json: next };
+                            })
+                          }
+                          className="w-full bg-neutral-950 border border-neutral-800 rounded-lg px-2.5 py-1 text-xs font-bold text-white"
+                        />
+                        <div className="flex items-center justify-between gap-2">
+                          <label className="text-[11px] text-pink-400 hover:text-pink-300 font-bold cursor-pointer">
+                            Trocar foto
+                            <input
+                              type="file"
+                              accept="image/*"
+                              onChange={(e) => handleStoryImageUpload(idx, e)}
+                              className="hidden"
+                            />
+                          </label>
+                          <button
+                            type="button"
+                            onClick={() => handleRemoveStory(idx)}
+                            className="text-[11px] text-red-400 hover:text-red-300 font-bold"
+                          >
+                            Remover
+                          </button>
+                        </div>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+
+              <div className="bg-neutral-950 border border-neutral-800 rounded-2xl p-4 flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <label className="flex items-center gap-2 text-xs font-black text-yellow-400 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={siteSettings.show_demo_posts}
+                      onChange={(e) =>
+                        setSiteSettings((prev) => ({ ...prev, show_demo_posts: e.target.checked }))
+                      }
+                      className="accent-yellow-500"
+                    />
+                    Exibir fotos de demonstração (demo) quando o banco estiver vazio
+                  </label>
+                  <p className="text-[11px] text-neutral-400 mt-1">
+                    Deixe desmarcado para que apenas suas publicações reais apareçam no feed.
+                  </p>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => setActiveTab('feed_manager')}
+                  className="text-xs bg-neutral-800 hover:bg-neutral-700 text-white font-bold px-3.5 py-2 rounded-xl"
+                >
+                  Gerenciar / Apagar Posts Reais →
+                </button>
+              </div>
+
+              <div className="flex justify-end">
+                <button
+                  type="submit"
+                  disabled={savingSiteSettings || uploading}
+                  className="px-5 py-2.5 bg-gradient-to-r from-pink-600 to-purple-600 rounded-xl text-xs font-black hover:opacity-90 transition disabled:opacity-50"
+                >
+                  {savingSiteSettings ? 'Salvando...' : 'Salvar Layout & Visual'}
+                </button>
+              </div>
+            </form>
+          </div>
+        )}
+
+        {activeTab === 'tokens' && (
+          <div className="space-y-6">
+            <div className="flex items-center justify-between bg-neutral-900 border border-neutral-800 rounded-2xl p-3.5">
+              <span className="text-xs font-bold text-neutral-300">
+                Controle de valor da Área VIP, identidade do feed, tokens e popup de compra
+              </span>
+              <button
+                type="button"
+                onClick={fetchTokenAndSiteConfig}
+                className="text-xs text-neutral-300 hover:text-white bg-neutral-950 border border-neutral-800 px-3 py-1.5 rounded-xl font-bold"
+              >
+                ↻ Recarregar
+              </button>
+            </div>
+
+            {loadingTokens ? (
+              <div className="bg-neutral-900 border border-neutral-800 rounded-3xl p-6 text-xs text-neutral-400">
+                Carregando configurações VIP, tokens e pacotes...
+              </div>
+            ) : (
+              <>
+                <form
+                  onSubmit={handleSaveSiteAndVipSettings}
+                  className="bg-neutral-900 border border-neutral-800 rounded-3xl p-6 space-y-4"
+                >
+                  <h2 className="text-base font-black text-pink-400">
+                    👑 Área VIP & Identidade do Site
+                  </h2>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                    <div>
+                      <label className="block text-xs font-bold text-pink-400 mb-1">
+                        Valor da Área VIP (R$)
+                      </label>
+                      <input
+                        type="number"
+                        step="0.01"
+                        min="0"
+                        value={siteSettings.vip_price_brl}
+                        onChange={(e) =>
+                          setSiteSettings((prev) => ({
+                            ...prev,
+                            vip_price_brl: Number(e.target.value)
+                          }))
+                        }
+                        className="w-full bg-neutral-950 border border-neutral-800 rounded-xl px-3 py-2 text-xs text-white"
+                      />
+                    </div>
+
+                    <div>
+                      <label className="block text-xs font-bold text-purple-400 mb-1">
+                        Duração do VIP (dias)
+                      </label>
+                      <input
+                        type="number"
+                        min="1"
+                        value={siteSettings.vip_duration_days}
+                        onChange={(e) =>
+                          setSiteSettings((prev) => ({
+                            ...prev,
+                            vip_duration_days: Number(e.target.value)
+                          }))
+                        }
+                        className="w-full bg-neutral-950 border border-neutral-800 rounded-xl px-3 py-2 text-xs text-white"
+                      />
+                    </div>
+
+                    <div>
+                      <label className="block text-xs font-bold text-green-400 mb-1">
+                        Texto / Selo da Área VIP
+                      </label>
+                      <input
+                        type="text"
+                        value={siteSettings.vip_badge_text}
+                        onChange={(e) =>
+                          setSiteSettings((prev) => ({
+                            ...prev,
+                            vip_badge_text: e.target.value
+                          }))
+                        }
+                        className="w-full bg-neutral-950 border border-neutral-800 rounded-xl px-3 py-2 text-xs text-white"
+                      />
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                    <div>
+                      <label className="block text-xs font-bold text-neutral-300 mb-1">
+                        Nome do Site / Topo
+                      </label>
+                      <input
+                        type="text"
+                        value={siteSettings.brand_name}
+                        onChange={(e) =>
+                          setSiteSettings((prev) => ({
+                            ...prev,
+                            brand_name: e.target.value
+                          }))
+                        }
+                        className="w-full bg-neutral-950 border border-neutral-800 rounded-xl px-3 py-2 text-xs text-white"
+                      />
+                    </div>
+
+                    <div>
+                      <label className="block text-xs font-bold text-neutral-300 mb-1">
+                        Nome no Feed / Criador
+                      </label>
+                      <input
+                        type="text"
+                        value={siteSettings.creator_handle}
+                        onChange={(e) =>
+                          setSiteSettings((prev) => ({
+                            ...prev,
+                            creator_handle: e.target.value
+                          }))
+                        }
+                        className="w-full bg-neutral-950 border border-neutral-800 rounded-xl px-3 py-2 text-xs text-white"
+                      />
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                    <div>
+                      <label className="block text-xs font-bold text-neutral-300 mb-1">
+                        Bio / Descrição do Perfil no Feed
+                      </label>
+                      <input
+                        type="text"
+                        value={siteSettings.bio_text}
+                        onChange={(e) =>
+                          setSiteSettings((prev) => ({
+                            ...prev,
+                            bio_text: e.target.value
+                          }))
+                        }
+                        className="w-full bg-neutral-950 border border-neutral-800 rounded-xl px-3 py-2 text-xs text-white"
+                      />
+                    </div>
+
+                    <div>
+                      <label className="block text-xs font-bold text-neutral-300 mb-1">
+                        Chamada / Benefícios da Área VIP
+                      </label>
+                      <input
+                        type="text"
+                        value={siteSettings.vip_description}
+                        onChange={(e) =>
+                          setSiteSettings((prev) => ({
+                            ...prev,
+                            vip_description: e.target.value
+                          }))
+                        }
+                        className="w-full bg-neutral-950 border border-neutral-800 rounded-xl px-3 py-2 text-xs text-white"
+                      />
+                    </div>
+                  </div>
+
+                  <div className="flex justify-end">
+                    <button
+                      type="submit"
+                      disabled={savingSiteSettings}
+                      className="px-5 py-2.5 bg-gradient-to-r from-pink-600 to-purple-600 rounded-xl text-xs font-black hover:opacity-90 transition disabled:opacity-50"
+                    >
+                      {savingSiteSettings ? 'Salvando...' : 'Salvar Área VIP & Site'}
+                    </button>
+                  </div>
+                </form>
+
+                <form
+                  onSubmit={handleSaveTokenSettings}
+                  className="bg-neutral-900 border border-neutral-800 rounded-3xl p-6 space-y-4"
+                >
+                  <h2 className="text-base font-black text-yellow-400">
+                    ⚙️ Regras de Tokens & Popup de Compra
+                  </h2>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+                    <div>
+                      <label className="block text-xs font-bold text-green-400 mb-1">
+                        Valor Base por Token (R$)
+                      </label>
+                      <input
+                        type="number"
+                        step="0.01"
+                        min="0.01"
+                        value={tokenSettings.unit_price_brl}
+                        onChange={(e) =>
+                          setTokenSettings((prev) => ({
+                            ...prev,
+                            unit_price_brl: Number(e.target.value)
+                          }))
+                        }
+                        className="w-full bg-neutral-950 border border-neutral-800 rounded-xl px-3 py-2 text-xs text-white"
+                      />
+                    </div>
+
+                    <div>
+                      <label className="block text-xs font-bold text-yellow-400 mb-1">
+                        Compra Mínima (Tokens)
+                      </label>
+                      <input
+                        type="number"
+                        min="1"
+                        value={tokenSettings.min_tokens_purchase}
+                        onChange={(e) =>
+                          setTokenSettings((prev) => ({
+                            ...prev,
+                            min_tokens_purchase: Number(e.target.value)
+                          }))
+                        }
+                        className="w-full bg-neutral-950 border border-neutral-800 rounded-xl px-3 py-2 text-xs text-white"
+                      />
+                    </div>
+
+                    <div>
+                      <label className="block text-xs font-bold text-pink-400 mb-1">
+                        Tokens Iniciais (Cadastro)
+                      </label>
+                      <input
+                        type="number"
+                        min="0"
+                        value={tokenSettings.welcome_tokens}
+                        onChange={(e) =>
+                          setTokenSettings((prev) => ({
+                            ...prev,
+                            welcome_tokens: Number(e.target.value)
+                          }))
+                        }
+                        className="w-full bg-neutral-950 border border-neutral-800 rounded-xl px-3 py-2 text-xs text-white"
+                      />
+                    </div>
+
+                    <div>
+                      <label className="block text-xs font-bold text-cyan-400 mb-1">
+                        Bônus em Recarga (%)
+                      </label>
+                      <input
+                        type="number"
+                        min="0"
+                        max="200"
+                        value={tokenSettings.bonus_percent}
+                        onChange={(e) =>
+                          setTokenSettings((prev) => ({
+                            ...prev,
+                            bonus_percent: Number(e.target.value)
+                          }))
+                        }
+                        className="w-full bg-neutral-950 border border-neutral-800 rounded-xl px-3 py-2 text-xs text-white"
+                      />
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                    <div>
+                      <label className="block text-xs font-bold text-neutral-300 mb-1">
+                        Título do Popup de Compra
+                      </label>
+                      <input
+                        type="text"
+                        value={tokenSettings.popup_title}
+                        onChange={(e) =>
+                          setTokenSettings((prev) => ({
+                            ...prev,
+                            popup_title: e.target.value
+                          }))
+                        }
+                        className="w-full bg-neutral-950 border border-neutral-800 rounded-xl px-3 py-2 text-xs text-white"
+                      />
+                    </div>
+
+                    <div>
+                      <label className="block text-xs font-bold text-neutral-300 mb-1">
+                        Subtítulo / Mensagem do Popup
+                      </label>
+                      <input
+                        type="text"
+                        value={tokenSettings.popup_subtitle}
+                        onChange={(e) =>
+                          setTokenSettings((prev) => ({
+                            ...prev,
+                            popup_subtitle: e.target.value
+                          }))
+                        }
+                        className="w-full bg-neutral-950 border border-neutral-800 rounded-xl px-3 py-2 text-xs text-white"
+                      />
+                    </div>
+                  </div>
+
+                  <label className="flex items-center gap-2 text-xs font-bold text-neutral-200 cursor-pointer pt-1">
+                    <input
+                      type="checkbox"
+                      checked={tokenSettings.allow_custom_amount}
+                      onChange={(e) =>
+                        setTokenSettings((prev) => ({
+                          ...prev,
+                          allow_custom_amount: e.target.checked
+                        }))
+                      }
+                      className="accent-yellow-500"
+                    />
+                    Permitir que o usuário digite uma quantidade avulsa (respeitando a compra mínima)
+                  </label>
+
+                  <div className="flex justify-end">
+                    <button
+                      type="submit"
+                      disabled={savingTokenSettings}
+                      className="px-5 py-2.5 bg-gradient-to-r from-yellow-500 to-amber-600 text-black rounded-xl text-xs font-black hover:opacity-90 transition disabled:opacity-50"
+                    >
+                      {savingTokenSettings ? 'Salvando...' : 'Salvar Regras de Tokens'}
+                    </button>
+                  </div>
+                </form>
+
+                <div className="bg-neutral-900 border border-neutral-800 rounded-3xl p-6 space-y-5">
+                  <h2 className="text-base font-black text-pink-400">
+                    📦 Pacotes de Tokens no Popup
+                  </h2>
+
+                  <form
+                    onSubmit={editingPackage ? handleSaveEditedPackage : handleCreatePackage}
+                    className="bg-neutral-950 border border-neutral-800 rounded-2xl p-4 space-y-4"
+                  >
+                    <div className="flex items-center justify-between">
+                      <span className="text-xs font-black text-white">
+                        {editingPackage
+                          ? `Editando pacote: ${editingPackage.label}`
+                          : '+ Novo Pacote de Tokens'}
+                      </span>
+                      {editingPackage && (
+                        <button
+                          type="button"
+                          onClick={() => setEditingPackage(null)}
+                          className="text-xs text-neutral-400 hover:text-white font-bold"
+                        >
+                          Cancelar edição ✕
+                        </button>
+                      )}
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+                      <div>
+                        <label className="block text-[11px] font-bold text-neutral-400 mb-1">
+                          Nome do Pacote
+                        </label>
+                        <input
+                          type="text"
+                          placeholder="Ex: Turbo"
+                          value={editingPackage ? editingPackage.label : pkgLabel}
+                          onChange={(e) =>
+                            editingPackage
+                              ? setEditingPackage({ ...editingPackage, label: e.target.value })
+                              : setPkgLabel(e.target.value)
+                          }
+                          className="w-full bg-neutral-900 border border-neutral-800 rounded-xl px-3 py-2 text-xs text-white"
+                        />
+                      </div>
+
+                      <div>
+                        <label className="block text-[11px] font-bold text-yellow-400 mb-1">
+                          Quantidade de Tokens
+                        </label>
+                        <input
+                          type="number"
+                          min="1"
+                          value={editingPackage ? editingPackage.tokens_amount : pkgTokens}
+                          onChange={(e) =>
+                            editingPackage
+                              ? setEditingPackage({
+                                  ...editingPackage,
+                                  tokens_amount: Number(e.target.value)
+                                })
+                              : setPkgTokens(e.target.value)
+                          }
+                          className="w-full bg-neutral-900 border border-neutral-800 rounded-xl px-3 py-2 text-xs text-white"
+                        />
+                      </div>
+
+                      <div>
+                        <label className="block text-[11px] font-bold text-green-400 mb-1">
+                          Preço do Pacote (R$)
+                        </label>
+                        <input
+                          type="number"
+                          step="0.01"
+                          min="0"
+                          value={editingPackage ? editingPackage.price_brl : pkgPrice}
+                          onChange={(e) =>
+                            editingPackage
+                              ? setEditingPackage({
+                                  ...editingPackage,
+                                  price_brl: Number(e.target.value)
+                                })
+                              : setPkgPrice(e.target.value)
+                          }
+                          className="w-full bg-neutral-900 border border-neutral-800 rounded-xl px-3 py-2 text-xs text-white"
+                        />
+                      </div>
+
+                      <div>
+                        <label className="block text-[11px] font-bold text-purple-400 mb-1">
+                          Selo / Etiqueta (opcional)
+                        </label>
+                        <input
+                          type="text"
+                          placeholder="Ex: Mais vendido"
+                          value={editingPackage ? editingPackage.badge || '' : pkgBadge}
+                          onChange={(e) =>
+                            editingPackage
+                              ? setEditingPackage({ ...editingPackage, badge: e.target.value })
+                              : setPkgBadge(e.target.value)
+                          }
+                          className="w-full bg-neutral-900 border border-neutral-800 rounded-xl px-3 py-2 text-xs text-white"
+                        />
+                      </div>
+                    </div>
+
+                    <div className="flex flex-wrap items-center justify-between gap-3">
+                      <div className="flex flex-wrap gap-4 text-xs font-bold">
+                        <label className="flex items-center gap-1.5 text-pink-400 cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={editingPackage ? editingPackage.is_popular : pkgPopular}
+                            onChange={(e) =>
+                              editingPackage
+                                ? setEditingPackage({
+                                    ...editingPackage,
+                                    is_popular: e.target.checked
+                                  })
+                                : setPkgPopular(e.target.checked)
+                            }
+                            className="accent-pink-500"
+                          />
+                          Destaque / Popular
+                        </label>
+
+                        <label className="flex items-center gap-1.5 text-green-400 cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={editingPackage ? editingPackage.active : pkgActive}
+                            onChange={(e) =>
+                              editingPackage
+                                ? setEditingPackage({ ...editingPackage, active: e.target.checked })
+                                : setPkgActive(e.target.checked)
+                            }
+                            className="accent-green-500"
+                          />
+                          Ativo no Popup
+                        </label>
+                      </div>
+
+                      <button
+                        type="submit"
+                        disabled={savingPackage}
+                        className="px-4 py-2 bg-gradient-to-r from-pink-600 to-purple-600 rounded-xl text-xs font-black hover:opacity-90 transition disabled:opacity-50"
+                      >
+                        {savingPackage
+                          ? 'Salvando...'
+                          : editingPackage
+                            ? 'Salvar Pacote'
+                            : '+ Adicionar Pacote'}
+                      </button>
+                    </div>
+                  </form>
+
+                  <div className="space-y-2.5">
+                    {tokenPackages.length === 0 ? (
+                      <p className="text-xs text-neutral-400">
+                        Nenhum pacote cadastrado ainda. Adicione o primeiro acima.
+                      </p>
+                    ) : (
+                      tokenPackages.map((pkg) => {
+                        const bonus = Math.floor(
+                          (Number(pkg.tokens_amount) * (Number(tokenSettings.bonus_percent) || 0)) /
+                            100
+                        );
+                        return (
+                          <div
+                            key={pkg.id}
+                            className="flex flex-wrap items-center justify-between gap-3 bg-neutral-950 border border-neutral-800 rounded-2xl p-3.5"
+                          >
+                            <div>
+                              <div className="flex flex-wrap items-center gap-2">
+                                <span className="text-xs font-black text-white">{pkg.label}</span>
+                                <span className="text-xs font-bold text-yellow-400">
+                                  {pkg.tokens_amount} tokens
+                                  {bonus > 0 ? ` (+${bonus} bônus)` : ''}
+                                </span>
+                                <span className="text-xs font-bold text-green-400">
+                                  R$ {Number(pkg.price_brl || 0).toFixed(2).replace('.', ',')}
+                                </span>
+                                {pkg.badge && (
+                                  <span className="text-[10px] font-bold bg-pink-500/15 text-pink-300 px-2 py-0.5 rounded-full">
+                                    {pkg.badge}
+                                  </span>
+                                )}
+                                {pkg.is_popular && (
+                                  <span className="text-[10px] font-bold bg-purple-500/20 text-purple-300 px-2 py-0.5 rounded-full">
+                                    DESTAQUE
+                                  </span>
+                                )}
+                                <span
+                                  className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${
+                                    pkg.active
+                                      ? 'bg-green-500/15 text-green-300'
+                                      : 'bg-neutral-800 text-neutral-400'
+                                  }`}
+                                >
+                                  {pkg.active ? 'ATIVO' : 'PAUSADO'}
+                                </span>
+                              </div>
+                            </div>
+
+                            <div className="flex items-center gap-2">
+                              <button
+                                type="button"
+                                onClick={() => handleTogglePackageActive(pkg)}
+                                className="px-2.5 py-1.5 rounded-xl text-xs font-bold bg-neutral-900 border border-neutral-800 text-neutral-300 hover:text-white"
+                              >
+                                {pkg.active ? 'Pausar' : 'Ativar'}
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setEditingPackage(pkg)}
+                                className="px-2.5 py-1.5 rounded-xl text-xs font-bold bg-neutral-800 hover:bg-neutral-700 text-white"
+                              >
+                                Editar
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => handleDeletePackage(pkg.id)}
+                                className="px-2.5 py-1.5 rounded-xl text-xs font-bold bg-red-500/15 hover:bg-red-500/25 text-red-400"
+                              >
+                                Excluir
+                              </button>
+                            </div>
+                          </div>
+                        );
+                      })
+                    )}
+                  </div>
+                </div>
+
+                <div className="bg-neutral-900 border border-neutral-800 rounded-3xl p-6 space-y-4">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <h2 className="text-base font-black text-white">
+                        👁️ Prévia do Popup de Compra & Área VIP
+                      </h2>
+                      <p className="text-xs text-neutral-400">
+                        Área VIP configurada em R${' '}
+                        {Number(siteSettings.vip_price_brl || 0).toFixed(2).replace('.', ',')} por{' '}
+                        {siteSettings.vip_duration_days} dias
+                      </p>
+                    </div>
+                    <span className="text-[11px] font-bold text-yellow-400 bg-yellow-500/10 border border-yellow-500/25 px-3 py-1 rounded-full">
+                      Mínimo: {tokenSettings.min_tokens_purchase} tokens
+                    </span>
+                  </div>
+
+                  <div className="bg-neutral-950 border border-neutral-800 rounded-3xl p-5 max-w-xl space-y-4">
+                    <div>
+                      <h3 className="text-base font-black text-white">
+                        {tokenSettings.popup_title}
+                      </h3>
+                      <p className="text-xs text-neutral-400 mt-1">
+                        {tokenSettings.popup_subtitle}
+                      </p>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                      {tokenPackages
+                        .filter((p) => p.active)
+                        .map((pkg) => {
+                          const pkgBonus = Math.floor(
+                            (Number(pkg.tokens_amount) * (Number(tokenSettings.bonus_percent) || 0)) /
+                              100
+                          );
+                          return (
+                            <button
+                              key={pkg.id}
+                              type="button"
+                              onClick={() => setPreviewTokensQty(pkg.tokens_amount)}
+                              className={`text-left rounded-2xl p-3 border transition ${
+                                pkg.is_popular
+                                  ? 'bg-pink-600/15 border-pink-500/60'
+                                  : 'bg-neutral-900 border-neutral-800 hover:border-neutral-700'
+                              }`}
+                            >
+                              <div className="flex items-center justify-between gap-1">
+                                <span className="text-[11px] font-black text-white">
+                                  {pkg.label}
+                                </span>
+                                {pkg.badge && (
+                                  <span className="text-[9px] font-bold bg-pink-600 text-white px-1.5 py-0.5 rounded-full">
+                                    {pkg.badge}
+                                  </span>
+                                )}
+                              </div>
+                              <p className="text-sm font-black text-yellow-400 mt-1">
+                                {pkg.tokens_amount} tokens
+                              </p>
+                              {pkgBonus > 0 && (
+                                <p className="text-[10px] font-bold text-cyan-400">
+                                  +{pkgBonus} tokens bônus
+                                </p>
+                              )}
+                              <p className="text-xs font-bold text-green-400 mt-1">
+                                R$ {Number(pkg.price_brl || 0).toFixed(2).replace('.', ',')}
+                              </p>
+                            </button>
+                          );
+                        })}
+                    </div>
+
+                    {tokenSettings.allow_custom_amount && (
+                      <div className="flex flex-wrap items-center justify-between gap-3 bg-neutral-900 border border-neutral-800 rounded-2xl p-3">
+                        <div className="flex items-center gap-2">
+                          <label className="text-xs font-bold text-neutral-300">
+                            Quantidade:
+                          </label>
+                          <input
+                            type="number"
+                            min={tokenSettings.min_tokens_purchase}
+                            value={effectivePreviewTokens}
+                            onChange={(e) => setPreviewTokensQty(Number(e.target.value))}
+                            className="w-24 bg-neutral-950 border border-neutral-800 rounded-xl px-2.5 py-1.5 text-xs font-bold text-white"
+                          />
+                        </div>
+                        <div className="text-right">
+                          <p className="text-xs font-black text-green-400">
+                            Total: R$ {previewTotalBrl.toFixed(2).replace('.', ',')}
+                          </p>
+                          <p className="text-[11px] font-bold text-yellow-400">
+                            Recebe: {effectivePreviewTokens + previewBonusTokens} tokens
+                            {previewBonusTokens > 0 ? ` (${previewBonusTokens} bônus)` : ''}
+                          </p>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                </div>
+              </>
+            )}
+          </div>
+        )}
+      </main>
+    </div>
+  );
+}
