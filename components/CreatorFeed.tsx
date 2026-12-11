@@ -194,6 +194,7 @@ export default function CreatorFeed({ user }: CreatorFeedProps) {
   const [posts, setPosts] = useState<Post[]>([]);
   const [loading, setLoading] = useState(true);
   const [role, setRole] = useState<'free' | 'vip'>('free');
+  const [isBlocked, setIsBlocked] = useState<boolean>(false);
   const [tokensBalance, setTokensBalance] = useState<number>(DEFAULT_TOKEN_SETTINGS.welcome_tokens);
   const [unlockedPosts, setUnlockedPosts] = useState<string[]>([]);
 
@@ -237,6 +238,8 @@ export default function CreatorFeed({ user }: CreatorFeedProps) {
       await fetchLikesAndComments();
       if (user) {
         fetchUserProfile();
+      } else {
+        setIsBlocked(false);
       }
     };
     init();
@@ -329,15 +332,17 @@ export default function CreatorFeed({ user }: CreatorFeedProps) {
     try {
       const { data } = await supabase
         .from('profiles')
-        .select('role, tokens_balance')
+        .select('role, tokens_balance, is_blocked')
         .eq('id', user.id)
         .single();
 
       if (data) {
         if (data.role === 'vip') setRole('vip');
+        else setRole('free');
         if (typeof data.tokens_balance === 'number') {
           setTokensBalance(data.tokens_balance);
         }
+        setIsBlocked(Boolean(data.is_blocked));
       }
     } catch {
       // Mantém padrão
@@ -405,6 +410,10 @@ export default function CreatorFeed({ user }: CreatorFeedProps) {
   };
 
   const handleToggleLike = async (postId: string) => {
+    if (isBlocked) {
+      alert('Sua conta está bloqueada no momento.');
+      return;
+    }
     const visitorKey = getVisitorKey();
     const alreadyLiked = likedPostIds.includes(postId);
 
@@ -439,6 +448,10 @@ export default function CreatorFeed({ user }: CreatorFeedProps) {
 
   const handleAddComment = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (isBlocked) {
+      alert('Sua conta está bloqueada para enviar comentários.');
+      return;
+    }
     if (!activeCommentPost || !commentText.trim()) return;
 
     setSubmittingComment(true);
@@ -479,6 +492,10 @@ export default function CreatorFeed({ user }: CreatorFeedProps) {
     type: 'vip' | 'tokens',
     tokensAmount = 0
   ) => {
+    if (isBlocked) {
+      alert('Sua conta está bloqueada no momento.');
+      return;
+    }
     setGeneratingPix(true);
     try {
       const res = await fetch('/api/create-pix', {
@@ -514,6 +531,10 @@ export default function CreatorFeed({ user }: CreatorFeedProps) {
   };
 
   const unlockSecretPost = async (post: Post) => {
+    if (isBlocked) {
+      alert('Sua conta está bloqueada no momento.');
+      return;
+    }
     const cost = Math.max(1, Number(post.token_price || 10));
     if (tokensBalance < cost) {
       alert(`Saldo insuficiente! Você precisa de ${cost} tokens para abrir esta mídia.`);
@@ -545,6 +566,36 @@ export default function CreatorFeed({ user }: CreatorFeedProps) {
     (effectiveCustomQty * (Number(tokenSettings.bonus_percent) || 0)) / 100
   );
   const customTotalBrl = effectiveCustomQty * (Number(tokenSettings.unit_price_brl) || 0);
+
+  if (user && isBlocked) {
+    return (
+      <div className="min-h-screen bg-[#050505] text-white flex items-center justify-center p-4">
+        <div className="bg-neutral-900 border border-red-500/40 rounded-3xl max-w-md w-full p-6 text-center space-y-4 shadow-2xl">
+          <div className="w-14 h-14 rounded-full bg-red-500/15 text-red-400 border border-red-500/30 flex items-center justify-center text-2xl mx-auto">
+            🚫
+          </div>
+          <h1 className="text-lg font-black text-white">Acesso Temporariamente Bloqueado</h1>
+          <p className="text-xs text-neutral-400">
+            Sua conta ({user.email}) teve o acesso ao feed restrito pela administração.
+          </p>
+          <div className="flex justify-center gap-3 pt-1">
+            <Link
+              href="/account"
+              className="px-4 py-2 bg-neutral-800 hover:bg-neutral-700 rounded-xl text-xs font-bold"
+            >
+              Minha Conta
+            </Link>
+            <Link
+              href="/admin"
+              className="px-4 py-2 bg-pink-600/20 text-pink-300 border border-pink-500/30 rounded-xl text-xs font-bold"
+            >
+              Painel Admin
+            </Link>
+          </div>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="min-h-screen bg-[#050505] text-white pb-20">
