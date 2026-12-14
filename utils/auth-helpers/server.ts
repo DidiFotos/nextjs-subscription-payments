@@ -3,11 +3,11 @@
 import { createClient } from '@/utils/supabase/server';
 import { cookies } from 'next/headers';
 import { redirect } from 'next/navigation';
-import { getURL, getErrorRedirect, getStatusRedirect } from 'utils/helpers';
-import { getAuthTypes } from 'utils/auth-helpers/settings';
+import { getURL, getErrorRedirect, getStatusRedirect } from '@/utils/helpers';
+import { getAuthTypes } from '@/utils/auth-helpers/settings';
 
 function isValidEmail(email: string) {
-  var regex = /^[a-zA-Z0-9._-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,6}$/;
+  const regex = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
   return regex.test(email);
 }
 
@@ -16,7 +16,7 @@ export async function redirectToPath(path: string) {
 }
 
 export async function SignOut(formData: FormData) {
-  const pathName = String(formData.get('pathName')).trim();
+  const pathName = String(formData.get('pathName') || '/').trim();
 
   const supabase = createClient();
   const { error } = await supabase.auth.signOut();
@@ -24,8 +24,8 @@ export async function SignOut(formData: FormData) {
   if (error) {
     return getErrorRedirect(
       pathName,
-      'Hmm... Something went wrong.',
-      'You could not be signed out.'
+      'Erro ao sair',
+      'Não foi possível encerrar sua sessão agora.'
     );
   }
 
@@ -36,50 +36,50 @@ export async function signInWithEmail(formData: FormData) {
   const cookieStore = cookies();
   const callbackURL = getURL('/auth/callback');
 
-  const email = String(formData.get('email')).trim();
+  const email = String(formData.get('email') || '').trim().toLowerCase();
   let redirectPath: string;
 
   if (!isValidEmail(email)) {
-    redirectPath = getErrorRedirect(
+    return getErrorRedirect(
       '/signin/email_signin',
-      'Invalid email address.',
-      'Please try again.'
+      'E-mail inválido',
+      'Digite um endereço de e-mail válido e tente novamente.'
     );
   }
 
   const supabase = createClient();
-  let options = {
+  const options = {
     emailRedirectTo: callbackURL,
     shouldCreateUser: true
   };
 
-  // If allowPassword is false, do not create a new user
   const { allowPassword } = getAuthTypes();
-  if (allowPassword) options.shouldCreateUser = false;
+  if (allowPassword) options.shouldCreateUser = true;
+
   const { data, error } = await supabase.auth.signInWithOtp({
     email,
-    options: options
+    options
   });
 
   if (error) {
     redirectPath = getErrorRedirect(
       '/signin/email_signin',
-      'You could not be signed in.',
+      'Não foi possível enviar o link',
       error.message
     );
   } else if (data) {
     cookieStore.set('preferredSignInView', 'email_signin', { path: '/' });
     redirectPath = getStatusRedirect(
       '/signin/email_signin',
-      'Success!',
-      'Please check your email for a magic link. You may now close this tab.',
+      'Link enviado!',
+      'Confira sua caixa de entrada (e spam) para acessar com um clique.',
       true
     );
   } else {
     redirectPath = getErrorRedirect(
       '/signin/email_signin',
-      'Hmm... Something went wrong.',
-      'You could not be signed in.'
+      'Algo deu errado',
+      'Não foi possível enviar o link de acesso.'
     );
   }
 
@@ -89,15 +89,14 @@ export async function signInWithEmail(formData: FormData) {
 export async function requestPasswordUpdate(formData: FormData) {
   const callbackURL = getURL('/auth/reset_password');
 
-  // Get form data
-  const email = String(formData.get('email')).trim();
+  const email = String(formData.get('email') || '').trim().toLowerCase();
   let redirectPath: string;
 
   if (!isValidEmail(email)) {
-    redirectPath = getErrorRedirect(
+    return getErrorRedirect(
       '/signin/forgot_password',
-      'Invalid email address.',
-      'Please try again.'
+      'E-mail inválido',
+      'Informe um e-mail válido para recuperar sua senha.'
     );
   }
 
@@ -110,21 +109,21 @@ export async function requestPasswordUpdate(formData: FormData) {
   if (error) {
     redirectPath = getErrorRedirect(
       '/signin/forgot_password',
-      error.message,
-      'Please try again.'
+      'Erro ao enviar recuperação',
+      error.message
     );
   } else if (data) {
     redirectPath = getStatusRedirect(
       '/signin/forgot_password',
-      'Success!',
-      'Please check your email for a password reset link. You may now close this tab.',
+      'E-mail enviado!',
+      'Enviamos um link para redefinir sua senha. Confira sua caixa de entrada.',
       true
     );
   } else {
     redirectPath = getErrorRedirect(
       '/signin/forgot_password',
-      'Hmm... Something went wrong.',
-      'Password reset email could not be sent.'
+      'Algo deu errado',
+      'Não foi possível enviar o e-mail de recuperação.'
     );
   }
 
@@ -133,9 +132,25 @@ export async function requestPasswordUpdate(formData: FormData) {
 
 export async function signInWithPassword(formData: FormData) {
   const cookieStore = cookies();
-  const email = String(formData.get('email')).trim();
-  const password = String(formData.get('password')).trim();
+  const email = String(formData.get('email') || '').trim().toLowerCase();
+  const password = String(formData.get('password') || '').trim();
   let redirectPath: string;
+
+  if (!isValidEmail(email)) {
+    return getErrorRedirect(
+      '/signin/password_signin',
+      'E-mail inválido',
+      'Digite um e-mail válido.'
+    );
+  }
+
+  if (!password) {
+    return getErrorRedirect(
+      '/signin/password_signin',
+      'Senha obrigatória',
+      'Digite sua senha para entrar.'
+    );
+  }
 
   const supabase = createClient();
   const { error, data } = await supabase.auth.signInWithPassword({
@@ -144,19 +159,23 @@ export async function signInWithPassword(formData: FormData) {
   });
 
   if (error) {
+    const friendlyMessage = /invalid login credentials/i.test(error.message)
+      ? 'E-mail ou senha incorretos. Se você criou sua conta pelo Google, clique em "Entrar com Google".'
+      : error.message;
+
     redirectPath = getErrorRedirect(
       '/signin/password_signin',
-      'Sign in failed.',
-      error.message
+      'Falha ao entrar',
+      friendlyMessage
     );
   } else if (data.user) {
     cookieStore.set('preferredSignInView', 'password_signin', { path: '/' });
-    redirectPath = getStatusRedirect('/', 'Success!', 'You are now signed in.');
+    redirectPath = getStatusRedirect('/', 'Bem-vindo de volta!', 'Login realizado com sucesso.');
   } else {
     redirectPath = getErrorRedirect(
       '/signin/password_signin',
-      'Hmm... Something went wrong.',
-      'You could not be signed in.'
+      'Algo deu errado',
+      'Não foi possível entrar na sua conta.'
     );
   }
 
@@ -166,15 +185,24 @@ export async function signInWithPassword(formData: FormData) {
 export async function signUp(formData: FormData) {
   const callbackURL = getURL('/auth/callback');
 
-  const email = String(formData.get('email')).trim();
-  const password = String(formData.get('password')).trim();
+  const fullName = String(formData.get('fullName') || '').trim();
+  const email = String(formData.get('email') || '').trim().toLowerCase();
+  const password = String(formData.get('password') || '').trim();
   let redirectPath: string;
 
   if (!isValidEmail(email)) {
-    redirectPath = getErrorRedirect(
+    return getErrorRedirect(
       '/signin/signup',
-      'Invalid email address.',
-      'Please try again.'
+      'E-mail inválido',
+      'Digite um endereço de e-mail válido.'
+    );
+  }
+
+  if (password.length < 6) {
+    return getErrorRedirect(
+      '/signin/signup',
+      'Senha muito curta',
+      'A senha deve ter pelo menos 6 caracteres.'
     );
   }
 
@@ -183,39 +211,46 @@ export async function signUp(formData: FormData) {
     email,
     password,
     options: {
-      emailRedirectTo: callbackURL
+      emailRedirectTo: callbackURL,
+      data: {
+        full_name: fullName || email.split('@')[0]
+      }
     }
   });
 
   if (error) {
     redirectPath = getErrorRedirect(
       '/signin/signup',
-      'Sign up failed.',
+      'Erro ao criar conta',
       error.message
     );
   } else if (data.session) {
-    redirectPath = getStatusRedirect('/', 'Success!', 'You are now signed in.');
+    redirectPath = getStatusRedirect(
+      '/',
+      'Conta criada!',
+      'Seu cadastro foi concluído e você já está conectado.'
+    );
   } else if (
     data.user &&
     data.user.identities &&
-    data.user.identities.length == 0
+    data.user.identities.length === 0
   ) {
     redirectPath = getErrorRedirect(
       '/signin/signup',
-      'Sign up failed.',
-      'There is already an account associated with this email address. Try resetting your password.'
+      'E-mail já cadastrado',
+      'Já existe uma conta com este e-mail. Tente entrar ou usar o botão "Entrar com Google".'
     );
   } else if (data.user) {
     redirectPath = getStatusRedirect(
-      '/',
-      'Success!',
-      'Please check your email for a confirmation link. You may now close this tab.'
+      '/signin/password_signin',
+      'Cadastro quase pronto!',
+      'Enviamos um link de confirmação para o seu e-mail. Confirme para entrar.'
     );
   } else {
     redirectPath = getErrorRedirect(
       '/signin/signup',
-      'Hmm... Something went wrong.',
-      'You could not be signed up.'
+      'Algo deu errado',
+      'Não foi possível concluir seu cadastro.'
     );
   }
 
@@ -223,16 +258,23 @@ export async function signUp(formData: FormData) {
 }
 
 export async function updatePassword(formData: FormData) {
-  const password = String(formData.get('password')).trim();
-  const passwordConfirm = String(formData.get('passwordConfirm')).trim();
+  const password = String(formData.get('password') || '').trim();
+  const passwordConfirm = String(formData.get('passwordConfirm') || '').trim();
   let redirectPath: string;
 
-  // Check that the password and confirmation match
-  if (password !== passwordConfirm) {
-    redirectPath = getErrorRedirect(
+  if (password.length < 6) {
+    return getErrorRedirect(
       '/signin/update_password',
-      'Your password could not be updated.',
-      'Passwords do not match.'
+      'Senha muito curta',
+      'A nova senha deve ter pelo menos 6 caracteres.'
+    );
+  }
+
+  if (password !== passwordConfirm) {
+    return getErrorRedirect(
+      '/signin/update_password',
+      'As senhas não conferem',
+      'Digite a mesma senha nos dois campos.'
     );
   }
 
@@ -244,20 +286,20 @@ export async function updatePassword(formData: FormData) {
   if (error) {
     redirectPath = getErrorRedirect(
       '/signin/update_password',
-      'Your password could not be updated.',
+      'Erro ao atualizar senha',
       error.message
     );
   } else if (data.user) {
     redirectPath = getStatusRedirect(
       '/',
-      'Success!',
-      'Your password has been updated.'
+      'Senha atualizada!',
+      'Sua nova senha foi salva com sucesso.'
     );
   } else {
     redirectPath = getErrorRedirect(
       '/signin/update_password',
-      'Hmm... Something went wrong.',
-      'Your password could not be updated.'
+      'Algo deu errado',
+      'Não foi possível atualizar sua senha.'
     );
   }
 
@@ -265,22 +307,20 @@ export async function updatePassword(formData: FormData) {
 }
 
 export async function updateEmail(formData: FormData) {
-  // Get form data
-  const newEmail = String(formData.get('newEmail')).trim();
+  const newEmail = String(formData.get('newEmail') || '').trim().toLowerCase();
 
-  // Check that the email is valid
   if (!isValidEmail(newEmail)) {
     return getErrorRedirect(
       '/account',
-      'Your email could not be updated.',
-      'Invalid email address.'
+      'E-mail inválido',
+      'Digite um novo e-mail válido.'
     );
   }
 
   const supabase = createClient();
 
   const callbackUrl = getURL(
-    getStatusRedirect('/account', 'Success!', `Your email has been updated.`)
+    getStatusRedirect('/account', 'Sucesso!', 'Seu e-mail foi atualizado.')
   );
 
   const { error } = await supabase.auth.updateUser(
@@ -293,21 +333,20 @@ export async function updateEmail(formData: FormData) {
   if (error) {
     return getErrorRedirect(
       '/account',
-      'Your email could not be updated.',
+      'Erro ao atualizar e-mail',
       error.message
     );
   } else {
     return getStatusRedirect(
       '/account',
-      'Confirmation emails sent.',
-      `You will need to confirm the update by clicking the links sent to both the old and new email addresses.`
+      'Confirmação enviada',
+      'Clique nos links enviados para o e-mail antigo e o novo para confirmar.'
     );
   }
 }
 
 export async function updateName(formData: FormData) {
-  // Get form data
-  const fullName = String(formData.get('fullName')).trim();
+  const fullName = String(formData.get('fullName') || '').trim();
 
   const supabase = createClient();
   const { error, data } = await supabase.auth.updateUser({
@@ -317,20 +356,20 @@ export async function updateName(formData: FormData) {
   if (error) {
     return getErrorRedirect(
       '/account',
-      'Your name could not be updated.',
+      'Erro ao atualizar nome',
       error.message
     );
   } else if (data.user) {
     return getStatusRedirect(
       '/account',
-      'Success!',
-      'Your name has been updated.'
+      'Sucesso!',
+      'Seu nome foi atualizado.'
     );
   } else {
     return getErrorRedirect(
       '/account',
-      'Hmm... Something went wrong.',
-      'Your name could not be updated.'
+      'Algo deu errado',
+      'Não foi possível atualizar seu nome.'
     );
   }
 }

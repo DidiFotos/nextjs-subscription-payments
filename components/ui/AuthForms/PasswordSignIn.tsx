@@ -7,7 +7,6 @@ import { handleRequest } from '@/utils/auth-helpers/client';
 import { useRouter } from 'next/navigation';
 import React, { useState } from 'react';
 
-// Define prop type with allowEmail boolean
 interface PasswordSignInProps {
   allowEmail: boolean;
   redirectMethod: string;
@@ -21,68 +20,87 @@ export default function PasswordSignIn({
   const [isSubmitting, setIsSubmitting] = useState(false);
 
   const handleSubmit = async (e: React.FormEvent<HTMLFormElement>) => {
-    setIsSubmitting(true); // Disable the button while the request is being handled
+    setIsSubmitting(true);
     await handleRequest(e, signInWithPassword, router);
     setIsSubmitting(false);
   };
 
   return (
-    <div className="my-8">
+    <div className="my-6">
       <form
         noValidate={true}
         className="mb-4"
         onSubmit={(e) => handleSubmit(e)}
       >
-        <div className="grid gap-2">
-          <div className="grid gap-1">
-            <label htmlFor="email">Email</label>
+        <div className="grid gap-3">
+          <div className="grid gap-1.5">
+            <label htmlFor="email" className="text-sm text-zinc-300">
+              E-mail
+            </label>
             <input
               id="email"
-              placeholder="name@example.com"
+              placeholder="seu@email.com"
               type="email"
               name="email"
               autoCapitalize="none"
               autoComplete="email"
               autoCorrect="off"
-              className="w-full p-3 rounded-md bg-zinc-800"
+              required
+              className="w-full p-3 rounded-md bg-zinc-800 border border-zinc-700 text-white focus:outline-none focus:border-zinc-500"
             />
-            <label htmlFor="password">Password</label>
+            <label htmlFor="password" className="text-sm text-zinc-300 mt-1">
+              Senha
+            </label>
             <input
               id="password"
-              placeholder="Password"
+              placeholder="Digite sua senha"
               type="password"
               name="password"
               autoComplete="current-password"
-              className="w-full p-3 rounded-md bg-zinc-800"
+              required
+              className="w-full p-3 rounded-md bg-zinc-800 border border-zinc-700 text-white focus:outline-none focus:border-zinc-500"
             />
           </div>
           <Button
             variant="slim"
             type="submit"
-            className="mt-1"
+            className="mt-2 w-full"
             loading={isSubmitting}
           >
-            Sign in
+            Entrar com e-mail e senha
           </Button>
         </div>
       </form>
-      <p>
-        <Link href="/signin/forgot_password" className="font-light text-sm">
-          Forgot your password?
-        </Link>
-      </p>
-      {allowEmail && (
+
+      <div className="space-y-1.5 text-sm">
         <p>
-          <Link href="/signin/email_signin" className="font-light text-sm">
-            Sign in via magic link
+          <Link
+            href="/signin/forgot_password"
+            className="font-light text-zinc-400 hover:text-white underline"
+          >
+            Esqueceu sua senha?
           </Link>
         </p>
-      )}
-      <p>
-        <Link href="/signin/signup" className="font-light text-sm">
-          Don't have an account? Sign up
-        </Link>
-      </p>
+        {allowEmail && (
+          <p>
+            <Link
+              href="/signin/email_signin"
+              className="font-light text-zinc-400 hover:text-white underline"
+            >
+              Entrar por link mágico no e-mail
+            </Link>
+          </p>
+        )}
+        <p className="pt-1">
+          <span className="text-zinc-400">Ainda não tem conta? </span>
+          <Link
+            href="/signin/signup"
+            className="font-medium text-white hover:underline"
+          >
+            Criar conta de cliente
+          </Link>
+        </p>
+      </div>
     </div>
   );
 }

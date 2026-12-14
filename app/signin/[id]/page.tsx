@@ -28,10 +28,8 @@ export default async function SignIn({
   const viewTypes = getViewTypes();
   const redirectMethod = getRedirectMethod();
 
-  // Declare 'viewProp' and initialize with the default value
   let viewProp: string;
 
-  // Assign url id to 'viewProp' if it's a valid string and ViewTypes includes it
   if (typeof params.id === 'string' && viewTypes.includes(params.id)) {
     viewProp = params.id;
   } else {
@@ -41,7 +39,6 @@ export default async function SignIn({
     return redirect(`/signin/${viewProp}`);
   }
 
-  // Check if the user is already logged in and redirect to the account page if so
   const supabase = createClient();
 
   const {
@@ -54,23 +51,31 @@ export default async function SignIn({
     return redirect('/signin');
   }
 
+  const cardTitle =
+    viewProp === 'forgot_password'
+      ? 'Recuperar Senha'
+      : viewProp === 'update_password'
+        ? 'Nova Senha'
+        : viewProp === 'signup'
+          ? 'Cadastro de Cliente'
+          : 'Entrar na Conta';
+
+  const cardDescription =
+    viewProp === 'signup'
+      ? 'Crie sua conta com e-mail e senha ou entre rápido com o Google.'
+      : viewProp === 'forgot_password'
+        ? 'Informe seu e-mail para receber o link de redefinição.'
+        : viewProp === 'update_password'
+          ? 'Escolha uma nova senha para acessar sua conta.'
+          : 'Acesse com o Google ou entre com seu e-mail e senha.';
+
   return (
     <div className="flex justify-center height-screen-helper">
-      <div className="flex flex-col justify-between max-w-lg p-3 m-auto w-80 ">
-        <div className="flex justify-center pb-12 ">
+      <div className="flex flex-col justify-between max-w-lg p-3 m-auto w-96 max-w-full">
+        <div className="flex justify-center pb-8">
           <Logo width="64px" height="64px" />
         </div>
-        <Card
-          title={
-            viewProp === 'forgot_password'
-              ? 'Reset Password'
-              : viewProp === 'update_password'
-                ? 'Update Password'
-                : viewProp === 'signup'
-                  ? 'Sign Up'
-                  : 'Sign In'
-          }
-        >
+        <Card title={cardTitle} description={cardDescription}>
           {viewProp === 'password_signin' && (
             <PasswordSignIn
               allowEmail={allowEmail}
@@ -97,14 +102,12 @@ export default async function SignIn({
           {viewProp === 'signup' && (
             <SignUp allowEmail={allowEmail} redirectMethod={redirectMethod} />
           )}
-          {viewProp !== 'update_password' &&
-            viewProp !== 'signup' &&
-            allowOauth && (
-              <>
-                <Separator text="Third-party sign-in" />
-                <OauthSignIn />
-              </>
-            )}
+          {viewProp !== 'update_password' && allowOauth && (
+            <>
+              <Separator text="Ou continue com" />
+              <OauthSignIn />
+            </>
+          )}
         </Card>
       </div>
     </div>

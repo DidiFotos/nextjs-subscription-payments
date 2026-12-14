@@ -11,34 +11,41 @@ export async function handleRequest(
   requestFunc: (formData: FormData) => Promise<string>,
   router: AppRouterInstance | null = null
 ): Promise<boolean | void> {
-  // Prevent default form submission refresh
   e.preventDefault();
 
   const formData = new FormData(e.currentTarget);
   const redirectUrl: string = await requestFunc(formData);
 
   if (router) {
-    // If client-side router is provided, use it to redirect
     return router.push(redirectUrl);
   } else {
-    // Otherwise, redirect server-side
     return await redirectToPath(redirectUrl);
   }
 }
 
 export async function signInWithOAuth(e: React.FormEvent<HTMLFormElement>) {
-  // Prevent default form submission refresh
   e.preventDefault();
   const formData = new FormData(e.currentTarget);
-  const provider = String(formData.get('provider')).trim() as Provider;
+  const provider = (String(formData.get('provider') || 'google').trim() || 'google') as Provider;
 
-  // Create client-side supabase client and call signInWithOAuth
   const supabase = createClient();
-  const redirectURL = getURL('/auth/callback');
-  await supabase.auth.signInWithOAuth({
-    provider: provider,
+  const redirectURL =
+    typeof window !== 'undefined'
+      ? `${window.location.origin}/auth/callback`
+      : getURL('/auth/callback');
+
+  const { error } = await supabase.auth.signInWithOAuth({
+    provider,
     options: {
-      redirectTo: redirectURL
+      redirectTo: redirectURL,
+      queryParams: {
+        access_type: 'offline',
+        prompt: 'select_account'
+      }
     }
   });
+
+  if (error) {
+    console.error('Erro ao iniciar login com Google:', error.message);
+  }
 }
