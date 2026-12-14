@@ -1,8 +1,8 @@
 /** 
-* USERS
-* Note: This table contains user data. Users should only be able to view and update their own data.
+- USERS
+- Note: This table contains user data. Users should only be able to view and update their own data.
 */
-create table users (
+create table if not exists users (
   -- UUID from auth.users
   id uuid references auth.users not null primary key,
   full_name text,
@@ -13,29 +13,34 @@ create table users (
   payment_method jsonb
 );
 alter table users enable row level security;
+drop policy if exists "Can view own user data." on users;
 create policy "Can view own user data." on users for select using (auth.uid() = id);
+drop policy if exists "Can update own user data." on users;
 create policy "Can update own user data." on users for update using (auth.uid() = id);
 
 /**
-* This trigger automatically creates a user entry when a new user signs up via Supabase Auth.
+- This trigger automatically creates a user entry when a new user signs up via Supabase Auth.
 */ 
-create function public.handle_new_user() 
+create or replace function public.handle_new_user() 
 returns trigger as $$
 begin
   insert into public.users (id, full_name, avatar_url)
-  values (new.id, new.raw_user_meta_data->>'full_name', new.raw_user_meta_data->>'avatar_url');
+  values (new.id, new.raw_user_meta_data->>'full_name', new.raw_user_meta_data->>'avatar_url')
+  on conflict (id) do nothing;
   return new;
 end;
 $$ language plpgsql security definer;
+
+drop trigger if exists on_auth_user_created on auth.users;
 create trigger on_auth_user_created
   after insert on auth.users
   for each row execute procedure public.handle_new_user();
 
 /**
-* CUSTOMERS
-* Note: this is a private table that contains a mapping of user IDs to Stripe customer IDs.
+- CUSTOMERS
+- Note: this is a private table that contains a mapping of user IDs to Stripe customer IDs.
 */
-create table customers (
+create table if not exists customers (
   -- UUID from auth.users
   id uuid references auth.users not null primary key,
   -- The user's customer ID in Stripe. User must not be able to update this.
@@ -45,10 +50,10 @@ alter table customers enable row level security;
 -- No policies as this is a private table that the user must not have access to.
 
 /** 
-* PRODUCTS
-* Note: products are created and managed in Stripe and synced to our DB via Stripe webhooks.
+- PRODUCTS
+- Note: products are created and managed in Stripe and synced to our DB via Stripe webhooks.
 */
-create table products (
+create table if not exists products (
   -- Product ID from Stripe, e.g. prod_1234.
   id text primary key,
   -- Whether the product is currently available for purchase.
@@ -63,15 +68,26 @@ create table products (
   metadata jsonb
 );
 alter table products enable row level security;
+drop policy if exists "Allow public read-only access." on products;
 create policy "Allow public read-only access." on products for select using (true);
 
 /**
-* PRICES
-* Note: prices are created and managed in Stripe and synced to our DB via Stripe webhooks.
+- PRICES
+- Note: prices are created and managed in Stripe and synced to our DB via Stripe webhooks.
 */
-create type pricing_type as enum ('one_time', 'recurring');
-create type pricing_plan_interval as enum ('day', 'week', 'month', 'year');
-create table prices (
+do $$ begin
+  create type pricing_type as enum ('one_time', 'recurring');
+exception
+  when duplicate_object then null;
+end $$;
+
+do $$ begin
+  create type pricing_plan_interval as enum ('day', 'week', 'month', 'year');
+exception
+  when duplicate_object then null;
+end $$;
+
+create table if not exists prices (
   -- Price ID from Stripe, e.g. price_1234.
   id text primary key,
   -- The ID of the prduct that this price belongs to.
@@ -96,14 +112,20 @@ create table prices (
   metadata jsonb
 );
 alter table prices enable row level security;
+drop policy if exists "Allow public read-only access." on prices;
 create policy "Allow public read-only access." on prices for select using (true);
 
 /**
-* SUBSCRIPTIONS
-* Note: subscriptions are created and managed in Stripe and synced to our DB via Stripe webhooks.
+- SUBSCRIPTIONS
+- Note: subscriptions are created and managed in Stripe and synced to our DB via Stripe webhooks.
 */
-create type subscription_status as enum ('trialing', 'active', 'canceled', 'incomplete', 'incomplete_expired', 'past_due', 'unpaid', 'paused');
-create table subscriptions (
+do $$ begin
+  create type subscription_status as enum ('trialing', 'active', 'canceled', 'incomplete', 'incomplete_expired', 'past_due', 'unpaid', 'paused');
+exception
+  when duplicate_object then null;
+end $$;
+
+create table if not exists subscriptions (
   -- Subscription ID from Stripe, e.g. sub_1234.
   id text primary key,
   user_id uuid references auth.users not null,
@@ -135,11 +157,12 @@ create table subscriptions (
   trial_end timestamp with time zone default timezone('utc'::text, now())
 );
 alter table subscriptions enable row level security;
+drop policy if exists "Can only view own subs data." on subscriptions;
 create policy "Can only view own subs data." on subscriptions for select using (auth.uid() = user_id);
 
 /**
- * REALTIME SUBSCRIPTIONS
- * Only allow realtime listening on public tables.
+- REALTIME SUBSCRIPTIONS
+- Only allow realtime listening on public tables.
  */
 drop publication if exists supabase_realtime;
 create publication supabase_realtime for table products, prices;
