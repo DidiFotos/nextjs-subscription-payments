@@ -1,10 +1,25 @@
-import { createBrowserClient } from '@supabase/ssr';
-import { Database } from '@/types_db';
+import { createClient } from '@supabase/supabase-js';
 
-// Define a function to create a Supabase client for client-side operations
-export const createClient = () =>
-  createBrowserClient<Database>(
-    // Pass Supabase URL and anonymous key from the environment to the client
-    process.env.NEXT_PUBLIC_SUPABASE_URL!,
-    process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!
-  );
+export function createAdminClient() {
+  const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
+  const serviceRoleKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
+  const anonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
+
+  if (!supabaseUrl) {
+    throw new Error('NEXT_PUBLIC_SUPABASE_URL não configurada.');
+  }
+
+  const keyToUse = serviceRoleKey || anonKey;
+  if (!keyToUse) {
+    throw new Error(
+      'SUPABASE_SERVICE_ROLE_KEY ou NEXT_PUBLIC_SUPABASE_ANON_KEY não configurada.'
+    );
+  }
+
+  return createClient(supabaseUrl, keyToUse, {
+    auth: {
+      persistSession: false,
+      autoRefreshToken: false
+    }
+  });
+}

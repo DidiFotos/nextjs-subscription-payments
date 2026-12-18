@@ -1,16 +1,21 @@
 import { NextResponse } from 'next/server';
-import { createClient } from '@/utils/supabase/server';
+import { createAdminClient } from '@/utils/supabase/admin-client';
 
-const DEFAULT_NOTIFY_EMAIL = 'diegopixcaixa01@gmail.com';
+export const dynamic = 'force-dynamic';
+
+const DEFAULT_NOTIFY_EMAIL =
+  process.env.DEFAULT_NOTIFY_EMAIL || 'diegopixcaixa01@gmail.com';
 
 export async function POST(req: Request) {
   try {
     const body = await req.json();
     const eventType = String(body?.eventType || 'test_notification');
     const subject = String(body?.subject || 'Aviso do Painel VIP — Didifotos');
-    const details = String(body?.details || 'Notificação disparada pelo sistema.');
+    const details = String(
+      body?.details || 'Notificação disparada pelo sistema.'
+    );
 
-    const supabase = (await createClient()) as any;
+    const supabase = createAdminClient();
     let recipientEmail = DEFAULT_NOTIFY_EMAIL;
     let senderName = 'Didifotos VIP';
 

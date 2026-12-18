@@ -1,5 +1,5 @@
 import { NextResponse } from 'next/server';
-import { createClient } from '@/utils/supabase/server';
+import { createAdminClient } from '@/utils/supabase/admin-client';
 
 export const dynamic = 'force-dynamic';
 
@@ -8,7 +8,10 @@ export async function POST(req: Request) {
     const body = await req.json();
     const sessionId = String(body?.sessionId || '').trim();
     if (!sessionId) {
-      return NextResponse.json({ error: 'sessionId obrigatório' }, { status: 400 });
+      return NextResponse.json(
+        { error: 'sessionId obrigatório' },
+        { status: 400 }
+      );
     }
 
     const cityHeader = req.headers.get('x-vercel-ip-city');
@@ -17,11 +20,13 @@ export async function POST(req: Request) {
     const latHeader = req.headers.get('x-vercel-ip-latitude');
     const lonHeader = req.headers.get('x-vercel-ip-longitude');
 
-    const city = cityHeader ? decodeURIComponent(cityHeader) : 'Localização não informada';
+    const city = cityHeader
+      ? decodeURIComponent(cityHeader)
+      : 'Localização não informada';
     const lat = latHeader ? Number(latHeader) : null;
     const lon = lonHeader ? Number(lonHeader) : null;
 
-    const supabase = (await createClient()) as any;
+    const supabase = createAdminClient();
     const nowIso = new Date().toISOString();
 
     const { data: existing } = await supabase
