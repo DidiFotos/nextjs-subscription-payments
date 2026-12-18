@@ -8,7 +8,9 @@ export async function POST(req: Request) {
       await req.json();
 
     const apiKey = process.env.ASAAS_API_KEY;
-    const isSandbox = process.env.ASAAS_ENV === 'sandbox';
+    const isSandbox =
+      process.env.ASAAS_ENV === 'sandbox' ||
+      String(apiKey || '').startsWith('$aact_hmlg_');
     const baseUrl = isSandbox
       ? 'https://sandbox.asaas.com/api/v3'
       : 'https://api.asaas.com/v3';
@@ -84,8 +86,12 @@ export async function POST(req: Request) {
       customerId = createdCustomer.id;
     }
 
-    // 2. Cria cobrança Pix no Asaas (vencimento para amanhã)
+    // 2. Cria cobrança Pix no Asaas (externalReference compacto <= 100 chars)
     const dueDate = new Date(Date.now() + 86400000).toISOString().split('T')[0];
+    const safeType = type === 'vip' ? 'v' : 't';
+    const safeTokens = Math.max(0, Math.floor(Number(tokensAmount) || 0));
+    const safeUserId = String(userId || '').trim();
+    const compactRef = `${safeType}|${safeTokens}|${safeUserId}`.slice(0, 100);
 
     const paymentRes = await fetch(`${baseUrl}/payments`, {
       method: 'POST',
@@ -98,14 +104,11 @@ export async function POST(req: Request) {
         billingType: 'PIX',
         value: numericValue,
         dueDate,
-        description: title || 'Assinatura / Tokens DidiFotos VIP',
-        externalReference: JSON.stringify({
-          userId: userId || null,
-          userEmail: emailToUse,
-          type: type === 'vip' ? 'vip' : 'tokens',
-          tokensAmount: Math.max(0, Math.floor(Number(tokensAmount) || 0)),
-          title: title || 'Assinatura / Tokens DidiFotos VIP'
-        })
+        description: String(title || 'Assinatura / Tokens DidiFotos VIP').slice(
+          0,
+          100
+        ),
+        externalReference: compactRef
       })
     });
 

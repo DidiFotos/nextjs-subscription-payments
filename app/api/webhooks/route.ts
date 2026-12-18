@@ -15,8 +15,24 @@ function parseExternalRef(rawRef: unknown): {
   title: string;
 } {
   if (typeof rawRef === 'string' && rawRef.trim()) {
+    const trimmed = rawRef.trim();
+
+    // Novo formato compacto: "t|30|uuid" ou "v|0|uuid"
+    if (trimmed.includes('|')) {
+      const [typeCode, tokensStr, userIdPart] = trimmed.split('|');
+      const isVip = typeCode === 'v' || typeCode === 'vip';
+      return {
+        type: isVip ? 'vip' : 'tokens',
+        tokensAmount: Math.max(0, Math.floor(Number(tokensStr) || 0)),
+        userId: userIdPart ? String(userIdPart).trim() || null : null,
+        userEmail: DEFAULT_NOTIFY_EMAIL,
+        title: isVip ? 'Assinatura VIP' : 'Recarga de Tokens'
+      };
+    }
+
+    // Compatibilidade com formato JSON antigo
     try {
-      const parsed = JSON.parse(rawRef);
+      const parsed = JSON.parse(trimmed);
       return {
         type: parsed?.type === 'vip' ? 'vip' : 'tokens',
         tokensAmount: Math.max(0, Math.floor(Number(parsed?.tokensAmount) || 0)),
@@ -25,7 +41,7 @@ function parseExternalRef(rawRef: unknown): {
         title: String(parsed?.title || 'Pagamento Asaas')
       };
     } catch {
-      // Caso externalReference seja texto simples
+      // Texto simples
     }
   }
   return {
@@ -180,6 +196,7 @@ export async function POST(req: Request) {
 
       // Dispara notificação para o e-mail configurado
       const origin = new URL(req.url).origin;
+      const notifyCustomer = profileRow?.email || meta.userEmail;
       fetch(`${origin}/api/notifications/email`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -195,7 +212,7 @@ export async function POST(req: Request) {
             `Evento Asaas: ${eventType} (${eventId})`,
             `Cobrança: ${paymentId || 'N/A'}`,
             `Valor: R$ ${amountPaid.toFixed(2).replace('.', ',')}`,
-            `Cliente/E-mail: ${meta.userEmail}`,
+            `Cliente/E-mail: ${notifyCustomer}`,
             meta.type === 'tokens'
               ? `Tokens creditados: ${meta.tokensAmount}`
               : 'Plano: VIP'
