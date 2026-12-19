@@ -7,48 +7,31 @@ import {
   AlertTriangle,
   ArrowDown,
   ArrowUp,
-  Ban,
   Camera,
-  Check,
   CheckCircle2,
   Coins,
-  Copy,
-  Crown,
   Edit3,
   ExternalLink,
-  Eye,
   EyeOff,
-  Film,
   FolderOpen,
   Gift,
   GripVertical,
-  Heart,
-  Image as ImageIcon,
   Layout,
   Lock,
   LogOut,
   Mail,
-  MessageSquare,
   Mic,
   MicOff,
-  Package,
   Plus,
   Radio,
   RefreshCw,
   Save,
   Search,
   Send,
-  Settings,
-  Shield,
-  Sliders,
   Sparkles,
   Trash2,
-  Unlock,
   Upload,
-  UserCheck,
   Users,
-  Video,
-  VideoOff,
   Wallet,
   X
 } from 'lucide-react';
@@ -204,7 +187,7 @@ function formatMoneyBrl(val: number | string | null | undefined) {
 }
 
 export default function AdminDashboardPage() {
-  const supabase = useMemo(() => createClient(), []);
+  const supabase = useMemo(() => createClient() as any, []);
 
   // Autenticação por PIN de Modelo / Criadora
   const [pinInput, setPinInput] = useState('');
@@ -554,7 +537,6 @@ export default function AdminDashboardPage() {
         });
       }
 
-      // Seleciona o primeiro post/álbum caso nenhum esteja selecionado
       if (loadedPosts.length > 0 && !selectedPostId) {
         const firstPost = loadedPosts[0];
         setSelectedPostId(firstPost.id);
@@ -590,7 +572,6 @@ export default function AdminDashboardPage() {
     }
   }, [isUnlocked, loadAllAdminData]);
 
-  // Sincroniza o editor quando o usuário escolhe outro post/álbum no dropdown
   const selectPostForEditing = useCallback(
     (postId: string) => {
       setSelectedPostId(postId);
@@ -629,7 +610,6 @@ export default function AdminDashboardPage() {
     }
   };
 
-  // Upload de arquivo para o bucket 'media' (ou fallback para DataURL caso bucket não exista)
   const uploadFileToStorage = async (file: File): Promise<string> => {
     const ext = file.name.split('.').pop()?.toLowerCase() || 'jpg';
     const fileName = `uploads/${Date.now()}-${Math.random()
@@ -748,7 +728,6 @@ export default function AdminDashboardPage() {
     }
   };
 
-  // Persiste a ordem (sort_order) e flags de blur dos itens do álbum no Supabase
   const persistAlbumItemsChanges = async (
     postId: string,
     nextItems: AlbumItemRow[],
@@ -791,7 +770,6 @@ export default function AdminDashboardPage() {
     }
   };
 
-  // Arrastar e soltar (drag-and-drop com o mouse)
   const handleDragStartItem = (
     e: React.DragEvent<HTMLDivElement>,
     itemId: string
@@ -802,7 +780,7 @@ export default function AdminDashboardPage() {
     try {
       e.dataTransfer.setData('text/plain', itemId);
     } catch {
-      // Ignora em ambientes restritos
+      // Ignora
     }
   };
 
@@ -1517,7 +1495,6 @@ export default function AdminDashboardPage() {
 
   return (
     <div className="min-h-screen bg-black text-white flex flex-col md:flex-row">
-      {/* Toast global */}
       {toastMsg && (
         <div
           className={`fixed bottom-5 right-5 z-50 flex items-center gap-2.5 rounded-xl px-4 py-3 text-sm font-medium shadow-2xl border ${
@@ -1535,7 +1512,6 @@ export default function AdminDashboardPage() {
         </div>
       )}
 
-      {/* Sidebar */}
       <aside className="w-full md:w-64 shrink-0 bg-zinc-950 border-b md:border-b-0 md:border-r border-zinc-800/80 p-4 flex flex-col justify-between">
         <div>
           <div className="mb-4">
@@ -1606,9 +1582,7 @@ export default function AdminDashboardPage() {
         </div>
       </aside>
 
-      {/* Conteúdo Principal */}
       <main className="flex-1 p-5 md:p-8 max-w-6xl">
-        {/* ABA 1: ESTATÍSTICAS & ONLINE */}
         {activeTab === 'overview' && (
           <div className="space-y-6">
             <div>
@@ -1688,7 +1662,6 @@ export default function AdminDashboardPage() {
           </div>
         )}
 
-        {/* ABA 2: CRIAR POST / ÁLBUM / STORY */}
         {activeTab === 'create' && (
           <div className="space-y-6">
             <div>
@@ -1898,7 +1871,6 @@ export default function AdminDashboardPage() {
           </div>
         )}
 
-        {/* ABA 3: ÁLBUNS & FOTOS NO FEED */}
         {activeTab === 'media' && (
           <div className="space-y-6">
             <div>
@@ -1912,7 +1884,6 @@ export default function AdminDashboardPage() {
               </p>
             </div>
 
-            {/* Seletor + Filtros */}
             <div className="rounded-2xl bg-zinc-950 border border-zinc-800 p-5 space-y-4">
               <div className="flex flex-col md:flex-row gap-3 items-stretch md:items-center justify-between">
                 <div className="flex-1">
@@ -1990,7 +1961,6 @@ export default function AdminDashboardPage() {
               </div>
             </div>
 
-            {/* Editor do Álbum / Post selecionado */}
             {selectedPostId && (
               <form
                 onSubmit={handleSaveSelectedPost}
@@ -2120,7 +2090,6 @@ export default function AdminDashboardPage() {
                   </label>
                 </div>
 
-                {/* Mídias Vinculadas com Drag-and-Drop + Blur por Foto */}
                 <div className="pt-4 border-t border-zinc-800 space-y-3">
                   <div className="flex flex-wrap items-center justify-between gap-3">
                     <div>
@@ -2147,7 +2116,6 @@ export default function AdminDashboardPage() {
                     </label>
                   </div>
 
-                  {/* Adicionar mídia por URL */}
                   <div className="flex flex-col sm:flex-row gap-2">
                     <input
                       type="text"
@@ -2194,7 +2162,6 @@ export default function AdminDashboardPage() {
                                 : 'bg-zinc-900/70 border-zinc-800 hover:border-zinc-700'
                             }`}
                           >
-                            {/* Alça de arrastar + posição + miniatura */}
                             <div className="flex items-center gap-3 min-w-0">
                               <div
                                 title="Arraste com o mouse para reordenar"
@@ -2270,7 +2237,6 @@ export default function AdminDashboardPage() {
                               </div>
                             </div>
 
-                            {/* Setas rápidas + Remover */}
                             <div className="flex items-center gap-1.5 ml-auto">
                               <button
                                 type="button"
@@ -2319,7 +2285,6 @@ export default function AdminDashboardPage() {
               </form>
             )}
 
-            {/* Lista rápida de postagens filtradas */}
             <div className="rounded-2xl bg-zinc-950 border border-zinc-800 p-5 space-y-3">
               <h3 className="text-sm font-bold text-zinc-300">
                 Itens encontrados ({filteredPosts.length})
@@ -2357,7 +2322,6 @@ export default function AdminDashboardPage() {
           </div>
         )}
 
-        {/* ABA 4: LAYOUT & MÍDIA (INCLUINDO STORIES / DESTAQUES) */}
         {activeTab === 'layout' && (
           <div className="space-y-6">
             <div>
@@ -2485,7 +2449,6 @@ export default function AdminDashboardPage() {
               </button>
             </form>
 
-            {/* Gerenciar Stories / Destaques */}
             <form
               onSubmit={handleAddStoryItem}
               className="rounded-2xl bg-zinc-950 border border-zinc-800 p-6 space-y-4"
@@ -2585,7 +2548,6 @@ export default function AdminDashboardPage() {
           </div>
         )}
 
-        {/* ABA 5: VIP, TOKENS & POPUP */}
         {activeTab === 'monetization' && (
           <div className="space-y-6">
             <div>
@@ -2737,7 +2699,6 @@ export default function AdminDashboardPage() {
           </div>
         )}
 
-        {/* ABA 6: MEMBROS & BLOQUEIO */}
         {activeTab === 'members' && (
           <div className="space-y-6">
             <div>
@@ -2821,7 +2782,6 @@ export default function AdminDashboardPage() {
           </div>
         )}
 
-        {/* ABA 7: TRANSMISSÃO (LIVE) */}
         {activeTab === 'live' && (
           <div className="space-y-6">
             <div>
@@ -3010,7 +2970,6 @@ export default function AdminDashboardPage() {
           </div>
         )}
 
-        {/* ABA 8: PRESENTES & PIX */}
         {activeTab === 'gifts' && (
           <div className="space-y-6">
             <div>
@@ -3113,7 +3072,6 @@ export default function AdminDashboardPage() {
           </div>
         )}
 
-        {/* ABA 9: E-MAIL & PAGAMENTOS */}
         {activeTab === 'notifications' && (
           <div className="space-y-6">
             <div>
@@ -3215,7 +3173,6 @@ export default function AdminDashboardPage() {
           </div>
         )}
 
-        {/* ABA 10: CONTA ASAAS & ID */}
         {activeTab === 'payments' && (
           <div className="space-y-6">
             <div>
