@@ -1,76 +1,72 @@
 'use client';
 
-import { useState, useEffect, useRef } from 'react';
-import Link from 'next/link';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { createClient } from '@/utils/supabase/client';
+import {
+  Check,
+  ChevronLeft,
+  ChevronRight,
+  Coins,
+  Copy,
+  Crown,
+  ExternalLink,
+  Eye,
+  EyeOff,
+  Flame,
+  Gift,
+  Heart,
+  Image as ImageIcon,
+  Lock,
+  Maximize2,
+  MessageCircle,
+  Minimize2,
+  Play,
+  Plus,
+  QrCode,
+  Radio,
+  Send,
+  ShieldCheck,
+  Sparkles,
+  Unlock,
+  UserPlus,
+  X
+} from 'lucide-react';
 
-interface Post {
-  id: string;
-  title: string;
-  description?: string;
-  media_url: string;
-  media_urls?: string[];
-  creator_name?: string;
-  is_album?: boolean;
-  album_price?: number;
-  token_price?: number;
-  is_vip: boolean;
-  is_secret: boolean;
-  force_blur?: boolean;
-  is_published?: boolean;
-}
-
-interface StoryItem {
-  id: string;
-  label: string;
-  image: string;
-}
-
-interface CommentItem {
+interface AlbumItem {
   id: string;
   post_id: string;
-  author_name: string;
-  content: string;
-  created_at?: string;
+  media_url: string;
+  sort_order: number;
+  included_in_full_album?: boolean;
+  is_blurred?: boolean;
+  blur_from_here?: boolean;
 }
 
-interface GiftItem {
+interface FeedPost {
   id: string;
-  name: string;
-  icon: string;
-  token_cost: number;
-  active: boolean;
-}
-
-interface LiveSettings {
-  is_live: boolean;
   title: string;
-  stream_url: string;
-  vip_only: boolean;
+  description?: string | null;
+  media_url: string;
+  media_type?: string | null;
+  album_name?: string | null;
+  is_album?: boolean | null;
+  album_price?: number | null;
+  token_price?: number | null;
+  is_vip?: boolean | null;
+  is_secret?: boolean | null;
+  is_story?: boolean | null;
+  force_blur?: boolean | null;
+  is_published?: boolean | null;
+  created_at?: string | null;
 }
 
-interface SiteSettings {
-  brand_name: string;
-  creator_handle: string;
-  bio_text: string;
-  avatar_url: string;
-  vip_price_brl: number;
-  vip_duration_days: number;
-  vip_badge_text: string;
-  vip_description: string;
-  show_demo_posts: boolean;
-  show_stories: boolean;
-  stories_json: StoryItem[];
-}
-
-interface TokenSettings {
-  unit_price_brl: number;
-  min_tokens_purchase: number;
-  welcome_tokens: number;
-  bonus_percent: number;
-  popup_title: string;
-  popup_subtitle: string;
-  allow_custom_amount: boolean;
+interface StoryEntry {
+  id: string;
+  title: string;
+  media_url: string;
+  media_type?: 'image' | 'video';
+  is_highlight?: boolean;
+  highlight_label?: string;
 }
 
 interface TokenPackage {
@@ -78,1557 +74,1556 @@ interface TokenPackage {
   label: string;
   tokens_amount: number;
   price_brl: number;
-  badge?: string;
-  is_popular: boolean;
-  active: boolean;
-  sort_order: number;
+  badge?: string | null;
+  is_popular?: boolean | null;
 }
 
-interface CreatorFeedProps {
-  user?: any;
+interface GiftItem {
+  id: string;
+  name: string;
+  icon: string;
+  token_cost: number;
 }
 
-const DEFAULT_NOTIFY_EMAIL = 'diegopixcaixa01@gmail.com';
-
-const DEFAULT_STORIES: StoryItem[] = [
-  { id: 's1', label: 'Destaques', image: 'https://picsum.photos/120/120?random=50' },
-  { id: 's2', label: 'Ensaios', image: 'https://picsum.photos/120/120?random=51' },
-  { id: 's3', label: 'Bastidores', image: 'https://picsum.photos/120/120?random=52' },
-  { id: 's4', label: 'Ao Vivo', image: 'https://picsum.photos/120/120?random=53' },
-  { id: 's5', label: 'Pedidos', image: 'https://picsum.photos/120/120?random=54' }
-];
-
-const DEFAULT_SITE_SETTINGS: SiteSettings = {
-  brand_name: 'DIDIFOTOS VIP',
-  creator_handle: 'Didifotos Official',
-  bio_text: 'Conteúdos exclusivos, álbuns completos, fotos secretas e transmissões.',
-  avatar_url:
-    'https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&w=200&q=80',
-  vip_price_brl: 49.9,
-  vip_duration_days: 30,
-  vip_badge_text: 'Acesso VIP Liberado',
-  vip_description:
-    'Assine o plano completo via Pix ou Cartão para liberar conteúdos VIP exclusivos.',
-  show_demo_posts: false,
-  show_stories: true,
-  stories_json: DEFAULT_STORIES
-};
-
-const DEFAULT_TOKEN_SETTINGS: TokenSettings = {
-  unit_price_brl: 1.5,
-  min_tokens_purchase: 10,
-  welcome_tokens: 10,
-  bonus_percent: 0,
-  popup_title: 'Recarregar Tokens',
-  popup_subtitle:
-    'Use tokens para abrir fotos secretas, enviar mimos ou pedir conteúdos personalizados.',
-  allow_custom_amount: true
-};
-
-const DEFAULT_GIFTS: GiftItem[] = [
-  { id: 'g-1', name: 'Rosa VIP', icon: '🌹', token_cost: 10, active: true },
-  { id: 'g-2', name: 'Champagne', icon: '🥂', token_cost: 25, active: true },
-  { id: 'g-3', name: 'Coroa Diamante', icon: '👑', token_cost: 50, active: true }
-];
-
-const FALLBACK_PACKAGES: TokenPackage[] = [
-  {
-    id: 'fallback-1',
-    label: 'Inicial',
-    tokens_amount: 20,
-    price_brl: 19.9,
-    badge: '',
-    is_popular: false,
-    active: true,
-    sort_order: 1
-  },
-  {
-    id: 'fallback-2',
-    label: 'Popular',
-    tokens_amount: 50,
-    price_brl: 39.9,
-    badge: 'Mais escolhido',
-    is_popular: true,
-    active: true,
-    sort_order: 2
-  },
-  {
-    id: 'fallback-3',
-    label: 'VIP Pack',
-    tokens_amount: 120,
-    price_brl: 79.9,
-    badge: '',
-    is_popular: false,
-    active: true,
-    sort_order: 3
-  }
-];
-
-const DEMO_POSTS: Post[] = [
-  {
-    id: 'demo-1',
-    title: 'Ensaio Exclusivo Urbano',
-    media_url:
-      'https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&w=800&q=80',
-    is_vip: false,
-    is_secret: false,
-    token_price: 10
-  },
-  {
-    id: 'demo-2',
-    title: 'Bastidores de Hoje',
-    media_url:
-      'https://images.unsplash.com/photo-1517841905240-472988babdf9?auto=format&fit=crop&w=800&q=80',
-    is_vip: false,
-    is_secret: false,
-    token_price: 10
-  },
-  {
-    id: 'demo-3',
-    title: 'Foto Secreta (Desbloqueie com Tokens)',
-    media_url:
-      'https://images.unsplash.com/photo-1529626455594-4ff0802cfb7e?auto=format&fit=crop&w=800&q=80',
-    is_vip: false,
-    is_secret: true,
-    token_price: 10
-  },
-  {
-    id: 'demo-4',
-    title: 'Conteúdo VIP Exclusivo',
-    media_url:
-      'https://images.unsplash.com/photo-1524504388940-b1c1722653e1?auto=format&fit=crop&w=800&q=80',
-    is_vip: true,
-    is_secret: false,
-    token_price: 10
-  }
-];
-
-function getVisitorKey() {
-  if (typeof window === 'undefined') return 'server_visitor';
-  let key = localStorage.getItem('didifotos_visitor_key');
-  if (!key) {
-    key = `v_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
-    localStorage.setItem('didifotos_visitor_key', key);
-  }
-  return key;
+interface AlbumUnlockRow {
+  id: string;
+  post_id: string;
+  user_id?: string | null;
+  user_email?: string | null;
+  unlocked_until: string;
 }
 
-function getPostMediaList(post: Post): string[] {
-  if (Array.isArray(post.media_urls) && post.media_urls.length > 0) {
-    return post.media_urls.filter(Boolean);
-  }
-  const raw = String(post.media_url || '').trim();
-  if (!raw) return [];
-  if (raw.startsWith('[')) {
-    try {
-      const parsed = JSON.parse(raw);
-      if (Array.isArray(parsed)) return parsed.map(String).filter(Boolean);
-    } catch {
-      // Segue como string normal
-    }
-  }
-  if (raw.includes(',')) {
-    const parts = raw
-      .split(',')
-      .map((s) => s.trim())
-      .filter((s) => s.startsWith('http') || s.startsWith('/'));
-    if (parts.length > 1) return parts;
-  }
-  return [raw];
+interface LiveChatMessage {
+  id: string;
+  sender: string;
+  text: string;
+  createdAt: string;
 }
 
-export default function CreatorFeed({ user: initialUser }: CreatorFeedProps) {
-  const supabase = createClient() as any;
+interface PixCheckoutState {
+  open: boolean;
+  type: 'vip' | 'tokens' | 'album';
+  title: string;
+  value: number;
+  tokensAmount?: number;
+  albumId?: string;
+  loading: boolean;
+  error?: string;
+  paymentId?: string;
+  payload?: string | null;
+  encodedImage?: string | null;
+  invoiceUrl?: string | null;
+  copied?: boolean;
+}
 
-  const [currentUser, setCurrentUser] = useState<any>(initialUser || null);
-  const [posts, setPosts] = useState<Post[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [role, setRole] = useState<'free' | 'vip'>('free');
-  const [isBlocked, setIsBlocked] = useState<boolean>(false);
-  const [tokensBalance, setTokensBalance] = useState<number>(DEFAULT_TOKEN_SETTINGS.welcome_tokens);
-  const [unlockedPosts, setUnlockedPosts] = useState<string[]>([]);
+function isVideoMedia(url: string, mediaType?: string | null) {
+  if (mediaType === 'video') return true;
+  return /\.(mp4|webm|mov|m4v)(\?|$)/i.test(String(url || '').trim());
+}
 
-  const [siteSettings, setSiteSettings] = useState<SiteSettings>(DEFAULT_SITE_SETTINGS);
-  const [tokenSettings, setTokenSettings] = useState<TokenSettings>(DEFAULT_TOKEN_SETTINGS);
-  const [tokenPackages, setTokenPackages] = useState<TokenPackage[]>(FALLBACK_PACKAGES);
-  const [customTokensQty, setCustomTokensQty] = useState<number>(
-    DEFAULT_TOKEN_SETTINGS.min_tokens_purchase
-  );
+function formatBrl(amount: number) {
+  return Number(amount || 0).toLocaleString('pt-BR', {
+    style: 'currency',
+    currency: 'BRL'
+  });
+}
 
-  // Live & Regra dos 5 minutos (300 segundos)
-  const [liveSettings, setLiveSettings] = useState<LiveSettings>({
+function formatRemainingDays(isoDate: string) {
+  const diffMs = new Date(isoDate).getTime() - Date.now();
+  const days = Math.max(1, Math.ceil(diffMs / (1000 * 60 * 60 * 24)));
+  return `${days} ${days === 1 ? 'dia restante' : 'dias restantes'}`;
+}
+
+export default function CreatorFeed() {
+  const supabase = useMemo(() => createClient() as any, []);
+
+  // Usuário / perfil
+  const [userId, setUserId] = useState<string | null>(null);
+  const [userEmail, setUserEmail] = useState<string | null>(null);
+  const [userRole, setUserRole] = useState<string>('free');
+  const [tokensBalance, setTokensBalance] = useState<number>(0);
+
+  // Auth modal (exigido para compra de álbum / cadastro)
+  const [authModalOpen, setAuthModalOpen] = useState(false);
+  const [authMode, setAuthMode] = useState<'signup' | 'signin'>('signup');
+  const [authEmailInput, setAuthEmailInput] = useState('');
+  const [authPasswordInput, setAuthPasswordInput] = useState('');
+  const [authLoading, setAuthLoading] = useState(false);
+  const [authFeedback, setAuthFeedback] = useState<string | null>(null);
+  const [pendingAlbumAfterAuth, setPendingAlbumAfterAuth] =
+    useState<FeedPost | null>(null);
+
+  // Dados do feed
+  const [posts, setPosts] = useState<FeedPost[]>([]);
+  const [albumItemsByPost, setAlbumItemsByPost] = useState<
+    Record<string, AlbumItem[]>
+  >({});
+  const [activePhotoIndexByPost, setActivePhotoIndexByPost] = useState<
+    Record<string, number>
+  >({});
+  const [albumUnlocks, setAlbumUnlocks] = useState<AlbumUnlockRow[]>([]);
+  const [likedIds, setLikedIds] = useState<Record<string, boolean>>({});
+  const [likeCounts, setLikeCounts] = useState<Record<string, number>>({});
+
+  // Site / VIP / Tokens / Presentes / Live
+  const [siteInfo, setSiteInfo] = useState({
+    brand_name: 'DIDIFOTOS VIP',
+    creator_handle: '@didifotos',
+    bio_text: 'Conteúdo exclusivo, álbuns completos e transmissões ao vivo.',
+    avatar_url: '',
+    vip_price_brl: 29.9,
+    vip_duration_days: 30,
+    vip_badge_text: 'VIP',
+    show_stories: true,
+    stories_json: [] as StoryEntry[]
+  });
+  const [tokenPackages, setTokenPackages] = useState<TokenPackage[]>([]);
+  const [gifts, setGifts] = useState<GiftItem[]>([]);
+  const [liveState, setLiveState] = useState({
     is_live: false,
     title: 'Live Exclusiva com Membros',
     stream_url: '',
     vip_only: false
   });
-  const [isWatchingLive, setIsWatchingLive] = useState<boolean>(false);
-  const [liveSecondsWatched, setLiveSecondsWatched] = useState<number>(0);
-  const [showLiveRegisterWall, setShowLiveRegisterWall] = useState<boolean>(false);
+  const [liveFullscreen, setLiveFullscreen] = useState(false);
+  const [liveChatMessages, setLiveChatMessages] = useState<LiveChatMessage[]>([
+    {
+      id: 'welcome-live',
+      sender: '@didifotos',
+      text: 'Bem-vindos à live! Mandem mensagens ou presentes no chat.',
+      createdAt: 'Agora'
+    }
+  ]);
+  const [liveChatInput, setLiveChatInput] = useState('');
 
-  const [gifts, setGifts] = useState<GiftItem[]>(DEFAULT_GIFTS);
-  const [isGiftModalOpen, setIsGiftModalOpen] = useState(false);
-  const [sendingGiftId, setSendingGiftId] = useState<string | null>(null);
+  // Modal de Story em Tela Cheia
+  const [storyViewerIndex, setStoryViewerIndex] = useState<number | null>(null);
 
-  // Curtidas e Comentários Inline (abaixo de cada foto, sem popup)
-  const [likeCounts, setLikeCounts] = useState<Record<string, number>>({});
-  const [likedPostIds, setLikedPostIds] = useState<string[]>([]);
-  const [commentsByPost, setCommentsByPost] = useState<Record<string, CommentItem[]>>({});
-  const [commentInputs, setCommentInputs] = useState<Record<string, string>>({});
-  const [expandedComments, setExpandedComments] = useState<Record<string, boolean>>({});
-  const [commentAuthor, setCommentAuthor] = useState<string>(
-    initialUser?.email?.split('@')[0] || 'Membro'
-  );
-  const [submittingCommentPostId, setSubmittingCommentPostId] = useState<string | null>(null);
+  // Modal de Tokens / Presentes
+  const [tokensModalOpen, setTokensModalOpen] = useState(false);
+  const [giftTargetPost, setGiftTargetPost] = useState<FeedPost | null>(null);
 
-  // Lightbox Tela Cheia + Arraste lateral para Álbuns
-  const [lightboxMedia, setLightboxMedia] = useState<string[] | null>(null);
-  const [lightboxIndex, setLightboxIndex] = useState<number>(0);
-  const dragStartX = useRef<number | null>(null);
+  // Checkout Pix
+  const [pixCheckout, setPixCheckout] = useState<PixCheckoutState>({
+    open: false,
+    type: 'tokens',
+    title: '',
+    value: 0,
+    loading: false
+  });
 
-  // Modal de Cadastro Obrigatório (compra de Tokens)
-  const [authRequiredMessage, setAuthRequiredMessage] = useState<string | null>(null);
-
-  const [isTokensModalOpen, setIsTokensModalOpen] = useState(false);
-  const [pixModalData, setPixModalData] = useState<{
-    title: string;
-    price: string;
-    encodedImage?: string;
-    payload?: string;
-    invoiceUrl?: string;
-  } | null>(null);
-  const [generatingPix, setGeneratingPix] = useState(false);
-
-  // 1. Carregamento inicial completo do feed, configurações, likes, comentários e perfil
-  useEffect(() => {
-    let active = true;
-
-    const initFeed = async () => {
-      let resolvedUser = initialUser || null;
-      if (!resolvedUser) {
-        try {
-          const { data } = await supabase.auth.getUser();
-          resolvedUser = data?.user || null;
-        } catch {
-          // Visitante anônimo
-        }
-      }
-      if (!active) return;
-      setCurrentUser(resolvedUser);
-      if (resolvedUser?.email) {
-        setCommentAuthor(resolvedUser.email.split('@')[0]);
-      }
-
-      const allowDemos = await fetchSiteAndTokenConfig(resolvedUser);
-      await Promise.all([
-        fetchPosts(allowDemos),
-        fetchLiveAndGifts(),
-        fetchLikesAndComments(),
-        resolvedUser ? fetchUserProfile(resolvedUser.id) : Promise.resolve()
-      ]);
-    };
-
-    initFeed();
-
-    const { data: authListener } = supabase.auth.onAuthStateChange((_event: string, session: any) => {
-      const nextUser = session?.user || null;
-      setCurrentUser(nextUser);
-      if (nextUser) {
-        setShowLiveRegisterWall(false);
-        setAuthRequiredMessage(null);
-        if (nextUser.email) setCommentAuthor(nextUser.email.split('@')[0]);
-        fetchUserProfile(nextUser.id);
-      }
-    });
-
-    return () => {
-      active = false;
-      authListener?.subscription?.unsubscribe();
-    };
-  }, [initialUser]);
-
-  // 2. Heartbeat de presença e tempo na página (Mapa ao vivo no painel Admin)
+  // Verifica query ?live=fullscreen na abertura
   useEffect(() => {
     if (typeof window === 'undefined') return;
-
-    let sessionId = sessionStorage.getItem('didifotos_live_session_id');
-    if (!sessionId) {
-      sessionId = `sess_${Date.now()}_${Math.random().toString(36).slice(2, 9)}`;
-      sessionStorage.setItem('didifotos_live_session_id', sessionId);
+    const params = new URLSearchParams(window.location.search);
+    if (params.get('live') === 'fullscreen') {
+      setLiveFullscreen(true);
     }
+  }, []);
 
-    let startedAt = sessionStorage.getItem('didifotos_live_started_at');
-    if (!startedAt) {
-      startedAt = new Date().toISOString();
-      sessionStorage.setItem('didifotos_live_started_at', startedAt);
-    }
-
-    const sendPresence = () => {
-      fetch('/api/presence', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          sessionId,
-          startedAt,
-          userId: currentUser?.id || null,
-          visitorLabel: currentUser?.email || 'Visitante',
-          role,
-          pagePath: window.location.pathname
-        })
-      }).catch(() => {});
-    };
-
-    sendPresence();
-    const timer = window.setInterval(sendPresence, 15000);
-    return () => window.clearInterval(timer);
-  }, [currentUser, role]);
-
-  // 3. Cronômetro de 5 minutos (300s) na Live para visitantes sem cadastro
-  useEffect(() => {
-    if (!liveSettings.is_live || !isWatchingLive || currentUser) return;
-
-    const timer = window.setInterval(() => {
-      setLiveSecondsWatched((prev) => {
-        const next = prev + 1;
-        if (next >= 300) {
-          setShowLiveRegisterWall(true);
-        }
-        return next;
-      });
-    }, 1000);
-
-    return () => window.clearInterval(timer);
-  }, [liveSettings.is_live, isWatchingLive, currentUser]);
-
-  // 4. Atalhos de teclado no Lightbox (Esc, Seta Esquerda, Seta Direita)
-  useEffect(() => {
-    if (!lightboxMedia) return;
-
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setLightboxMedia(null);
-      if (e.key === 'ArrowRight') {
-        setLightboxIndex((prev) => (prev + 1) % lightboxMedia.length);
-      }
-      if (e.key === 'ArrowLeft') {
-        setLightboxIndex((prev) => (prev - 1 + lightboxMedia.length) % lightboxMedia.length);
-      }
-    };
-
-    window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [lightboxMedia]);
-
-  const fetchSiteAndTokenConfig = async (resolvedUser: any): Promise<boolean> => {
-    let allowDemos = DEFAULT_SITE_SETTINGS.show_demo_posts;
+  const loadFeedData = useCallback(async () => {
     try {
-      const { data: siteData } = await supabase
-        .from('site_settings')
-        .select('*')
-        .eq('id', 1)
-        .maybeSingle();
+      const {
+        data: { user }
+      } = await supabase.auth.getUser();
 
-      if (siteData) {
-        allowDemos = Boolean(siteData.show_demo_posts ?? false);
-        const parsedStories =
-          Array.isArray(siteData.stories_json) && siteData.stories_json.length > 0
-            ? siteData.stories_json
-            : DEFAULT_STORIES;
+      let currentUserId: string | null = user?.id || null;
+      let currentUserEmail: string | null =
+        user?.email?.trim().toLowerCase() || null;
 
-        setSiteSettings({
-          brand_name: siteData.brand_name || DEFAULT_SITE_SETTINGS.brand_name,
-          creator_handle: siteData.creator_handle || DEFAULT_SITE_SETTINGS.creator_handle,
-          bio_text: siteData.bio_text || DEFAULT_SITE_SETTINGS.bio_text,
-          avatar_url: siteData.avatar_url || DEFAULT_SITE_SETTINGS.avatar_url,
-          vip_price_brl: Number(siteData.vip_price_brl ?? DEFAULT_SITE_SETTINGS.vip_price_brl),
-          vip_duration_days: Math.max(
-            1,
-            Number(siteData.vip_duration_days ?? DEFAULT_SITE_SETTINGS.vip_duration_days)
-          ),
-          vip_badge_text: siteData.vip_badge_text || DEFAULT_SITE_SETTINGS.vip_badge_text,
-          vip_description: siteData.vip_description || DEFAULT_SITE_SETTINGS.vip_description,
-          show_demo_posts: allowDemos,
-          show_stories: Boolean(siteData.show_stories ?? true),
-          stories_json: parsedStories
-        });
-      }
-    } catch {
-      // Usa padrão
-    }
+      setUserId(currentUserId);
+      setUserEmail(currentUserEmail);
 
-    try {
-      const { data: tokData } = await supabase
-        .from('token_settings')
-        .select('*')
-        .eq('id', 1)
-        .maybeSingle();
-
-      if (tokData) {
-        const minTokens = Math.max(1, Number(tokData.min_tokens_purchase ?? 10));
-        const welcome = Math.max(0, Number(tokData.welcome_tokens ?? 10));
-        setTokenSettings({
-          unit_price_brl: Number(tokData.unit_price_brl ?? 1.5),
-          min_tokens_purchase: minTokens,
-          welcome_tokens: welcome,
-          bonus_percent: Math.max(0, Number(tokData.bonus_percent ?? 0)),
-          popup_title: tokData.popup_title || DEFAULT_TOKEN_SETTINGS.popup_title,
-          popup_subtitle: tokData.popup_subtitle || DEFAULT_TOKEN_SETTINGS.popup_subtitle,
-          allow_custom_amount: Boolean(tokData.allow_custom_amount ?? true)
-        });
-        setCustomTokensQty(minTokens);
-        if (!resolvedUser) {
-          setTokensBalance(welcome);
-        }
-      }
-    } catch {
-      // Usa padrão
-    }
-
-    try {
-      const { data: pkgData } = await supabase
-        .from('token_packages')
-        .select('*')
-        .eq('active', true)
-        .order('sort_order', { ascending: true })
-        .order('tokens_amount', { ascending: true });
-
-      if (Array.isArray(pkgData) && pkgData.length > 0) {
-        setTokenPackages(pkgData);
-      }
-    } catch {
-      // Mantém fallback
-    }
-
-    return allowDemos;
-  };
-
-  const fetchLiveAndGifts = async () => {
-    try {
-      const { data: liveData } = await supabase
-        .from('live_settings')
-        .select('*')
-        .eq('id', 1)
-        .maybeSingle();
-
-      if (liveData) {
-        setLiveSettings({
-          is_live: Boolean(liveData.is_live),
-          title: liveData.title || 'Live Exclusiva com Membros',
-          stream_url: liveData.stream_url || '',
-          vip_only: Boolean(liveData.vip_only)
-        });
-      }
-    } catch {
-      // Ignora
-    }
-
-    try {
-      const { data: giftData } = await supabase
-        .from('gifts')
-        .select('*')
-        .eq('active', true)
-        .order('token_cost', { ascending: true });
-
-      if (Array.isArray(giftData) && giftData.length > 0) {
-        setGifts(giftData);
-      }
-    } catch {
-      // Mantém DEFAULT_GIFTS
-    }
-  };
-
-  const fetchUserProfile = async (userId: string) => {
-    try {
-      const { data } = await supabase
-        .from('profiles')
-        .select('role, tokens_balance, is_blocked')
-        .eq('id', userId)
-        .maybeSingle();
-
-      if (data) {
-        if (data.role === 'vip') setRole('vip');
-        else setRole('free');
-        if (typeof data.tokens_balance === 'number') {
-          setTokensBalance(data.tokens_balance);
-        }
-        setIsBlocked(Boolean(data.is_blocked));
-      }
-    } catch {
-      // Mantém padrão
-    }
-  };
-
-  const fetchPosts = async (allowDemos: boolean) => {
-    setLoading(true);
-    try {
-      const { data, error } = await supabase
-        .from('posts')
-        .select('*')
-        .order('created_at', { ascending: false });
-
-      if (!error && Array.isArray(data) && data.length > 0) {
-        const visiblePosts = (data as Post[]).filter((p) => p.is_published !== false);
-        setPosts(visiblePosts);
-      } else if (allowDemos) {
-        setPosts(DEMO_POSTS);
-      } else {
-        setPosts([]);
-      }
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  const fetchLikesAndComments = async () => {
-    const visitorKey = getVisitorKey();
-    try {
-      const { data: likesData } = await supabase.from('post_likes').select('post_id, visitor_key');
-      if (Array.isArray(likesData)) {
-        const counts: Record<string, number> = {};
-        const mine: string[] = [];
-        for (const row of likesData) {
-          counts[row.post_id] = (counts[row.post_id] || 0) + 1;
-          if (row.visitor_key === visitorKey) {
-            mine.push(row.post_id);
-          }
-        }
-        setLikeCounts(counts);
-        setLikedPostIds(mine);
-      }
-    } catch {
-      // Ignora caso tabela ainda não exista
-    }
-
-    try {
-      const { data: commentsData } = await supabase
-        .from('post_comments')
-        .select('*')
-        .order('created_at', { ascending: true });
-
-      if (Array.isArray(commentsData)) {
-        const grouped: Record<string, CommentItem[]> = {};
-        for (const c of commentsData as CommentItem[]) {
-          if (!grouped[c.post_id]) grouped[c.post_id] = [];
-          grouped[c.post_id].push(c);
-        }
-        setCommentsByPost(grouped);
-      }
-    } catch {
-      // Ignora caso tabela ainda não exista
-    }
-  };
-
-  // Lightbox Tela Cheia + Arraste lateral para Álbuns
-  const openLightbox = (urls: string[], startIndex = 0) => {
-    if (!urls.length) return;
-    setLightboxMedia(urls);
-    setLightboxIndex(startIndex);
-  };
-
-  const handleDragStart = (clientX: number) => {
-    dragStartX.current = clientX;
-  };
-
-  const handleDragEnd = (clientX: number) => {
-    if (dragStartX.current === null || !lightboxMedia || lightboxMedia.length <= 1) {
-      dragStartX.current = null;
-      return;
-    }
-    const deltaX = clientX - dragStartX.current;
-    if (deltaX <= -45) {
-      setLightboxIndex((prev) => (prev + 1) % lightboxMedia.length);
-    } else if (deltaX >= 45) {
-      setLightboxIndex((prev) => (prev - 1 + lightboxMedia.length) % lightboxMedia.length);
-    }
-    dragStartX.current = null;
-  };
-
-  const handleToggleLike = async (postId: string) => {
-    if (isBlocked) {
-      alert('Sua conta está bloqueada no momento.');
-      return;
-    }
-    const visitorKey = getVisitorKey();
-    const alreadyLiked = likedPostIds.includes(postId);
-
-    setLikedPostIds((prev) =>
-      alreadyLiked ? prev.filter((id) => id !== postId) : [...prev, postId]
-    );
-    setLikeCounts((prev) => ({
-      ...prev,
-      [postId]: Math.max(0, (prev[postId] || 0) + (alreadyLiked ? -1 : 1))
-    }));
-
-    try {
-      if (alreadyLiked) {
-        await supabase
-          .from('post_likes')
-          .delete()
-          .eq('post_id', postId)
-          .eq('visitor_key', visitorKey);
-      } else {
-        await supabase.from('post_likes').insert([
-          {
-            post_id: postId,
-            visitor_key: visitorKey,
-            user_id: currentUser?.id || null
-          }
-        ]);
-      }
-    } catch {
-      // Mantém estado otimista local
-    }
-  };
-
-  // Comentário direto abaixo da foto (sem abrir popup)
-  const handleAddCommentInline = async (postId: string, e: React.FormEvent) => {
-    e.preventDefault();
-    if (isBlocked) {
-      alert('Sua conta está bloqueada para enviar comentários.');
-      return;
-    }
-    const text = (commentInputs[postId] || '').trim();
-    if (!text) return;
-
-    setSubmittingCommentPostId(postId);
-    try {
-      const payload = {
-        post_id: postId,
-        author_name:
-          (currentUser?.email ? currentUser.email.split('@')[0] : commentAuthor.trim()) ||
-          'Visitante',
-        user_id: currentUser?.id || null,
-        content: text
-      };
-
-      const { data, error } = await supabase
-        .from('post_comments')
-        .insert([payload])
-        .select()
-        .single();
-
-      const savedItem: CommentItem = data || {
-        id: `local_${Date.now()}`,
-        ...payload
-      };
-
-      if (!error || !data) {
-        setCommentsByPost((prev) => ({
-          ...prev,
-          [postId]: [...(prev[postId] || []), savedItem]
-        }));
-      }
-      setCommentInputs((prev) => ({ ...prev, [postId]: '' }));
-    } finally {
-      setSubmittingCommentPostId(null);
-    }
-  };
-
-  // Exige cadastro antes de abrir compra de tokens
-  const handleOpenTokensPurchase = () => {
-    if (!currentUser) {
-      setAuthRequiredMessage(
-        'Para comprar tokens e enviar mimos nas lives, faça seu cadastro gratuito ou entre na sua conta de membro.'
-      );
-      return;
-    }
-    setIsTokensModalOpen(true);
-  };
-
-  const handleSendGift = async (gift: GiftItem) => {
-    if (isBlocked) {
-      alert('Sua conta está bloqueada no momento.');
-      return;
-    }
-    const cost = Math.max(1, Number(gift.token_cost || 10));
-    if (tokensBalance < cost) {
-      alert(`Você tem ${tokensBalance} tokens e precisa de ${cost} para enviar ${gift.name}.`);
-      setIsGiftModalOpen(false);
-      handleOpenTokensPurchase();
-      return;
-    }
-
-    setSendingGiftId(gift.id);
-    try {
-      const nextBalance = tokensBalance - cost;
-      setTokensBalance(nextBalance);
-
-      if (currentUser) {
-        await supabase
+      if (currentUserId) {
+        const { data: prof } = await supabase
           .from('profiles')
-          .update({ tokens_balance: nextBalance })
-          .eq('id', currentUser.id);
+          .select('role, tokens_balance, email')
+          .eq('id', currentUserId)
+          .maybeSingle();
+
+        if (prof) {
+          setUserRole(prof.role || 'free');
+          setTokensBalance(Number(prof.tokens_balance ?? 0));
+          if (prof.email) {
+            currentUserEmail = String(prof.email).trim().toLowerCase();
+            setUserEmail(currentUserEmail);
+          }
+        }
+      } else {
+        setUserRole('free');
+        setTokensBalance(0);
       }
 
-      await supabase.from('gift_orders').insert([
-        {
-          gift_id: gift.id,
-          gift_name: gift.name,
-          gift_icon: gift.icon || '🎁',
-          tokens_spent: cost,
-          sender_name: commentAuthor.trim() || 'Membro',
-          sender_email: currentUser?.email || DEFAULT_NOTIFY_EMAIL
-        }
+      const [
+        postsRes,
+        itemsRes,
+        siteRes,
+        pkgsRes,
+        giftsRes,
+        liveRes,
+        unlocksRes
+      ] = await Promise.all([
+        supabase
+          .from('posts')
+          .select('*')
+          .eq('is_published', true)
+          .order('created_at', { ascending: false }),
+        supabase
+          .from('album_items')
+          .select('*')
+          .order('sort_order', { ascending: true }),
+        supabase.from('site_settings').select('*').eq('id', 1).maybeSingle(),
+        supabase
+          .from('token_packages')
+          .select('*')
+          .eq('active', true)
+          .order('sort_order', { ascending: true }),
+        supabase.from('gifts').select('*').eq('active', true),
+        supabase.from('live_settings').select('*').eq('id', 1).maybeSingle(),
+        supabase
+          .from('album_unlocks')
+          .select('id, post_id, user_id, user_email, unlocked_until')
+          .gt('unlocked_until', new Date().toISOString())
       ]);
 
-      fetch('/api/notifications/email', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          eventType: 'gift_sent',
-          subject: `Novo Mimo Recebido: ${gift.icon} ${gift.name}`,
-          details: `${commentAuthor.trim() || 'Membro'} (${currentUser?.email || 'visitante'}) enviou ${gift.name} por ${cost} tokens.`
-        })
-      }).catch(() => {});
+      const publishedPosts: FeedPost[] = postsRes.data || [];
+      setPosts(publishedPosts);
 
-      alert(`${gift.icon} Presente "${gift.name}" enviado com sucesso!`);
-      setIsGiftModalOpen(false);
-    } finally {
-      setSendingGiftId(null);
-    }
-  };
-
-  const handleCreateAsaasPayment = async (
-    title: string,
-    value: number,
-    type: 'vip' | 'tokens',
-    tokensAmount = 0
-  ) => {
-    if (type === 'tokens' && !currentUser) {
-      setAuthRequiredMessage(
-        'Cadastre-se gratuitamente antes de gerar o Pix para recarregar seus tokens.'
-      );
-      return;
-    }
-    if (isBlocked) {
-      alert('Sua conta está bloqueada no momento.');
-      return;
-    }
-    setGeneratingPix(true);
-    try {
-      const res = await fetch('/api/create-pix', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          title,
-          value,
-          type,
-          tokensAmount,
-          userId: currentUser?.id || null,
-          userEmail: currentUser?.email || DEFAULT_NOTIFY_EMAIL
-        })
+      const initialLikes: Record<string, number> = {};
+      publishedPosts.forEach((p, idx) => {
+        initialLikes[p.id] = 48 + ((idx * 17) % 120);
       });
-      const data = await res.json();
-      if (data.encodedImage || data.payload || data.invoiceUrl) {
-        setPixModalData({
-          title,
-          price: `R$ ${value.toFixed(2).replace('.', ',')}`,
-          encodedImage: data.encodedImage,
-          payload: data.payload,
-          invoiceUrl: data.invoiceUrl
+      setLikeCounts(initialLikes);
+
+      const grouped: Record<string, AlbumItem[]> = {};
+      for (const it of itemsRes.data || []) {
+        const pid = String(it.post_id);
+        if (!grouped[pid]) grouped[pid] = [];
+        grouped[pid].push({
+          id: it.id,
+          post_id: it.post_id,
+          media_url: it.media_url,
+          sort_order: Number(it.sort_order ?? 0),
+          included_in_full_album:
+            it.included_in_full_album === undefined
+              ? true
+              : Boolean(it.included_in_full_album),
+          is_blurred: Boolean(it.is_blurred),
+          blur_from_here: Boolean(it.blur_from_here)
         });
-      } else {
-        alert(data.error || 'Não foi possível gerar a cobrança no Asaas agora.');
       }
-    } catch (err) {
-      console.error(err);
-      alert('Erro ao conectar com o servidor de pagamentos.');
+      setAlbumItemsByPost(grouped);
+
+      if (siteRes.data) {
+        setSiteInfo({
+          brand_name: siteRes.data.brand_name || 'DIDIFOTOS VIP',
+          creator_handle: siteRes.data.creator_handle || '@didifotos',
+          bio_text:
+            siteRes.data.bio_text ||
+            'Conteúdo exclusivo, álbuns completos e transmissões ao vivo.',
+          avatar_url: siteRes.data.avatar_url || '',
+          vip_price_brl: Number(siteRes.data.vip_price_brl ?? 29.9),
+          vip_duration_days: Number(siteRes.data.vip_duration_days ?? 30),
+          vip_badge_text: siteRes.data.vip_badge_text || 'VIP',
+          show_stories:
+            siteRes.data.show_stories === undefined
+              ? true
+              : Boolean(siteRes.data.show_stories),
+          stories_json: Array.isArray(siteRes.data.stories_json)
+            ? siteRes.data.stories_json
+            : []
+        });
+      }
+
+      setTokenPackages(pkgsRes.data || []);
+      setGifts(giftsRes.data || []);
+
+      if (liveRes.data) {
+        const isNowLive = Boolean(liveRes.data.is_live);
+        setLiveState({
+          is_live: isNowLive,
+          title: liveRes.data.title || 'Live Exclusiva com Membros',
+          stream_url: liveRes.data.stream_url || '',
+          vip_only: Boolean(liveRes.data.vip_only)
+        });
+        if (!isNowLive) {
+          setLiveFullscreen(false);
+        }
+      }
+
+      const validUnlocks = (unlocksRes.data || []).filter((u: AlbumUnlockRow) => {
+        if (!currentUserId && !currentUserEmail) return false;
+        const matchUser = currentUserId && u.user_id === currentUserId;
+        const matchEmail =
+          currentUserEmail &&
+          u.user_email &&
+          u.user_email.toLowerCase() === currentUserEmail;
+        return Boolean(matchUser || matchEmail);
+      });
+      setAlbumUnlocks(validUnlocks);
+    } catch {
+      // Mantém estado atual em caso de falha de rede temporária
+    }
+  }, [supabase]);
+
+  useEffect(() => {
+    loadFeedData();
+  }, [loadFeedData]);
+
+  // Registra presença leve no feed
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    let sid = window.sessionStorage.getItem('didifotos_session_id');
+    if (!sid) {
+      sid = `sess-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+      window.sessionStorage.setItem('didifotos_session_id', sid);
+    }
+
+    fetch('/api/presence', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        sessionId: sid,
+        userId,
+        visitorLabel: userEmail || 'Visitante',
+        role: userRole,
+        pagePath: window.location.pathname || '/'
+      })
+    }).catch(() => {});
+  }, [userEmail, userId, userRole]);
+
+  // Lista unificada de Stories (site_settings.stories_json + posts marcados como is_story)
+  const storiesList = useMemo<StoryEntry[]>(() => {
+    const fromSettings = Array.isArray(siteInfo.stories_json)
+      ? siteInfo.stories_json
+      : [];
+    const fromPosts: StoryEntry[] = posts
+      .filter((p) => Boolean(p.is_story))
+      .map((p) => ({
+        id: `post-story-${p.id}`,
+        title: p.title,
+        media_url: p.media_url,
+        media_type: isVideoMedia(p.media_url, p.media_type) ? 'video' : 'image',
+        is_highlight: true,
+        highlight_label: p.album_name || 'Story'
+      }));
+    return [...fromSettings, ...fromPosts];
+  }, [posts, siteInfo.stories_json]);
+
+  const getAlbumUnlockForPost = useCallback(
+    (postId: string): AlbumUnlockRow | undefined => {
+      const now = Date.now();
+      return albumUnlocks.find(
+        (u) => u.post_id === postId && new Date(u.unlocked_until).getTime() > now
+      );
+    },
+    [albumUnlocks]
+  );
+
+  // Calcula se uma foto específica dentro do álbum deve ter blur
+  const isPhotoBlurredForUser = useCallback(
+    (
+      post: FeedPost,
+      items: AlbumItem[],
+      photoIndex: number,
+      currentItem?: AlbumItem
+    ) => {
+      if (userRole === 'vip' || userRole === 'admin') return false;
+      if (getAlbumUnlockForPost(post.id)) return false;
+
+      if (post.force_blur) return true;
+
+      if (currentItem?.is_blurred) return true;
+
+      const cutoffIdx = items.findIndex((it) => Boolean(it.blur_from_here));
+      if (cutoffIdx !== -1 && photoIndex >= cutoffIdx) {
+        return true;
+      }
+
+      return false;
+    },
+    [getAlbumUnlockForPost, userRole]
+  );
+
+  const openPixCheckout = useCallback(
+    async (opts: {
+      type: 'vip' | 'tokens' | 'album';
+      title: string;
+      value: number;
+      tokensAmount?: number;
+      albumId?: string;
+    }) => {
+      setPixCheckout({
+        open: true,
+        type: opts.type,
+        title: opts.title,
+        value: opts.value,
+        tokensAmount: opts.tokensAmount,
+        albumId: opts.albumId,
+        loading: true,
+        error: undefined,
+        paymentId: undefined,
+        payload: null,
+        encodedImage: null,
+        invoiceUrl: null,
+        copied: false
+      });
+
+      try {
+        const res = await fetch('/api/create-pix', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            type: opts.type,
+            title: opts.title,
+            value: opts.value,
+            tokensAmount: opts.tokensAmount || 0,
+            albumId: opts.albumId || null,
+            userId,
+            userEmail
+          })
+        });
+
+        const data = await res.json();
+        if (!res.ok || data?.error) {
+          throw new Error(data?.error || 'Não foi possível gerar o Pix.');
+        }
+
+        setPixCheckout((prev) => ({
+          ...prev,
+          loading: false,
+          paymentId: data.paymentId,
+          payload: data.payload || null,
+          encodedImage: data.encodedImage || null,
+          invoiceUrl: data.invoiceUrl || null
+        }));
+      } catch (err: any) {
+        setPixCheckout((prev) => ({
+          ...prev,
+          loading: false,
+          error: err?.message || 'Erro ao gerar cobrança Pix.'
+        }));
+      }
+    },
+    [userEmail, userId]
+  );
+
+  // Compra de álbum completo exige conta cadastrada para vincular os 10 dias de acesso
+  const handleBuyFullAlbum = useCallback(
+    (post: FeedPost) => {
+      const price = Number(post.album_price || 0);
+      if (price <= 0) {
+        openPixCheckout({
+          type: 'album',
+          title: `Álbum Completo: ${post.title} (10 dias)`,
+          value: 29.9,
+          albumId: post.id
+        });
+        return;
+      }
+
+      if (!userId && !userEmail) {
+        setPendingAlbumAfterAuth(post);
+        setAuthMode('signup');
+        setAuthFeedback(
+          'Crie sua conta ou entre para comprar o álbum completo e liberar o acesso por 10 dias.'
+        );
+        setAuthModalOpen(true);
+        return;
+      }
+
+      openPixCheckout({
+        type: 'album',
+        title: `Álbum Completo: ${post.title} (10 dias)`,
+        value: price,
+        albumId: post.id
+      });
+    },
+    [openPixCheckout, userEmail, userId]
+  );
+
+  const handleAuthSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const emailClean = authEmailInput.trim().toLowerCase();
+    const passClean = authPasswordInput.trim();
+
+    if (!emailClean || !passClean) {
+      setAuthFeedback('Preencha e-mail e senha.');
+      return;
+    }
+
+    setAuthLoading(true);
+    setAuthFeedback(null);
+
+    try {
+      if (authMode === 'signup') {
+        const { data, error } = await supabase.auth.signUp({
+          email: emailClean,
+          password: passClean
+        });
+        if (error) throw new Error(error.message);
+
+        if (data?.user?.id) {
+          await supabase.from('profiles').upsert(
+            [
+              {
+                id: data.user.id,
+                email: emailClean,
+                role: 'free',
+                tokens_balance: 10
+              }
+            ],
+            { onConflict: 'id' }
+          );
+        }
+
+        setUserId(data?.user?.id || null);
+        setUserEmail(emailClean);
+        setAuthModalOpen(false);
+        await loadFeedData();
+
+        if (pendingAlbumAfterAuth) {
+          const target = pendingAlbumAfterAuth;
+          setPendingAlbumAfterAuth(null);
+          openPixCheckout({
+            type: 'album',
+            title: `Álbum Completo: ${target.title} (10 dias)`,
+            value: Number(target.album_price || 29.9),
+            albumId: target.id
+          });
+        }
+      } else {
+        const { data, error } = await supabase.auth.signInWithPassword({
+          email: emailClean,
+          password: passClean
+        });
+        if (error) throw new Error(error.message);
+
+        setUserId(data?.user?.id || null);
+        setUserEmail(emailClean);
+        setAuthModalOpen(false);
+        await loadFeedData();
+
+        if (pendingAlbumAfterAuth) {
+          const target = pendingAlbumAfterAuth;
+          setPendingAlbumAfterAuth(null);
+          openPixCheckout({
+            type: 'album',
+            title: `Álbum Completo: ${target.title} (10 dias)`,
+            value: Number(target.album_price || 29.9),
+            albumId: target.id
+          });
+        }
+      }
+    } catch (err: any) {
+      setAuthFeedback(err?.message || 'Falha na autenticação.');
     } finally {
-      setGeneratingPix(false);
+      setAuthLoading(false);
     }
   };
 
-  const unlockSecretPost = async (post: Post) => {
-    if (isBlocked) {
-      alert('Sua conta está bloqueada no momento.');
+  const handleSendGiftToPost = async (gift: GiftItem) => {
+    if (!giftTargetPost) return;
+    if (!userId) {
+      setAuthMode('signup');
+      setAuthFeedback('Faça cadastro ou login para enviar presentes com tokens.');
+      setAuthModalOpen(true);
       return;
     }
-    const cost = Math.max(1, Number(post.token_price || 10));
-    if (tokensBalance < cost) {
-      alert(`Saldo insuficiente! Você precisa de ${cost} tokens para abrir esta mídia.`);
-      handleOpenTokensPurchase();
+    if (tokensBalance < gift.token_cost) {
+      setGiftTargetPost(null);
+      setTokensModalOpen(true);
       return;
     }
 
-    const newBalance = tokensBalance - cost;
-    setTokensBalance(newBalance);
-    setUnlockedPosts((prev) => [...prev, post.id]);
+    const nextBalance = tokensBalance - gift.token_cost;
+    setTokensBalance(nextBalance);
 
-    if (currentUser) {
-      await supabase
-        .from('profiles')
-        .update({ tokens_balance: newBalance })
-        .eq('id', currentUser.id);
-    }
+    await supabase
+      .from('profiles')
+      .update({ tokens_balance: nextBalance })
+      .eq('id', userId);
+
+    await supabase.from('gift_orders').insert([
+      {
+        gift_id: gift.id,
+        gift_name: gift.name,
+        gift_icon: gift.icon,
+        tokens_spent: gift.token_cost,
+        sender_name: userEmail || 'Membro VIP',
+        sender_email: userEmail
+      }
+    ]);
+
+    setGiftTargetPost(null);
   };
 
-  const formatRemainingLiveTimer = (watchedSec: number) => {
-    const remaining = Math.max(0, 300 - watchedSec);
-    const m = Math.floor(remaining / 60);
-    const s = remaining % 60;
-    return `${m}:${String(s).padStart(2, '0')}`;
+  const handleSendLiveChat = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!liveChatInput.trim()) return;
+    setLiveChatMessages((prev) => [
+      ...prev,
+      {
+        id: `msg-${Date.now()}`,
+        sender: userEmail ? userEmail.split('@')[0] : 'Visitante',
+        text: liveChatInput.trim(),
+        createdAt: 'Agora'
+      }
+    ]);
+    setLiveChatInput('');
   };
 
-  const formattedVipPrice = `R$ ${Number(siteSettings.vip_price_brl || 0)
-    .toFixed(2)
-    .replace('.', ',')}`;
-
-  const effectiveCustomQty = Math.max(
-    tokenSettings.min_tokens_purchase,
-    Number(customTokensQty) || tokenSettings.min_tokens_purchase
-  );
-  const customBonusTokens = Math.floor(
-    (effectiveCustomQty * (Number(tokenSettings.bonus_percent) || 0)) / 100
-  );
-  const customTotalBrl = effectiveCustomQty * (Number(tokenSettings.unit_price_brl) || 0);
-
-  if (currentUser && isBlocked) {
-    return (
-      <div className="min-h-screen bg-[#050505] text-white flex items-center justify-center p-4">
-        <div className="bg-neutral-900 border border-red-500/40 rounded-3xl max-w-md w-full p-6 text-center space-y-4 shadow-2xl">
-          <div className="w-14 h-14 rounded-full bg-red-500/15 text-red-400 border border-red-500/30 flex items-center justify-center text-2xl mx-auto">
-            🚫
-          </div>
-          <h1 className="text-lg font-black text-white">Acesso Temporariamente Bloqueado</h1>
-          <p className="text-xs text-neutral-400">
-            Sua conta ({currentUser.email}) teve o acesso ao feed restrito pela administração.
-          </p>
-          <div className="flex justify-center gap-3 pt-1">
-            <Link
-              href="/account"
-              className="px-4 py-2 bg-neutral-800 hover:bg-neutral-700 rounded-xl text-xs font-bold"
-            >
-              Minha Conta
-            </Link>
-          </div>
-        </div>
-      </div>
-    );
-  }
+  const activeStory =
+    storyViewerIndex !== null ? storiesList[storyViewerIndex] || null : null;
 
   return (
-    <div className="min-h-screen bg-[#050505] text-white pb-20">
-      {/* Cabeçalho sem barra Admin: Login Membro + Cadastro de Modelo direto para o painel */}
-      <div className="sticky top-0 z-40 bg-neutral-950/90 backdrop-blur-md border-b border-neutral-800 px-4 py-3">
-        <div className="max-w-2xl mx-auto flex flex-wrap items-center justify-between gap-2">
-          <div className="flex items-center gap-2">
-            <span className="text-base font-black tracking-wider bg-gradient-to-r from-pink-500 to-purple-500 bg-clip-text text-transparent">
-              {siteSettings.brand_name}
+    <div className="min-h-screen bg-black text-white pb-20">
+      {/* Cabeçalho Superior */}
+      <header className="sticky top-0 z-30 bg-black/90 backdrop-blur-md border-b border-zinc-800/80 px-4 py-3">
+        <div className="max-w-2xl mx-auto flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <span className="text-base font-extrabold tracking-wide bg-gradient-to-r from-pink-400 via-purple-400 to-amber-300 bg-clip-text text-transparent truncate">
+              {siteInfo.brand_name}
             </span>
-            {liveSettings.is_live && (
-              <button
-                type="button"
-                onClick={() => setIsWatchingLive(true)}
-                className="px-2.5 py-0.5 bg-red-600/20 border border-red-500 text-red-400 text-[10px] font-black rounded-full animate-pulse"
-              >
-                ● LIVE
-              </button>
-            )}
-          </div>
-
-          <div className="flex items-center gap-2">
-            <button
-              onClick={handleOpenTokensPurchase}
-              className="bg-neutral-900 border border-yellow-500/30 px-3 py-1.5 rounded-full text-xs font-bold flex items-center gap-1 hover:bg-neutral-800 transition"
-            >
-              <span>🪙</span>
-              <span className="text-yellow-400">
-                {currentUser ? tokensBalance : 'Comprar Tokens'}
+            {userRole === 'vip' && (
+              <span className="inline-flex items-center gap-1 rounded-full bg-amber-500/20 border border-amber-400/50 px-2 py-0.5 text-[10px] font-bold text-amber-300">
+                <Crown className="w-3 h-3" />
+                {siteInfo.vip_badge_text || 'VIP'}
               </span>
-            </button>
-
-            <button
-              onClick={() =>
-                handleCreateAsaasPayment(
-                  `Assinatura VIP (${siteSettings.vip_duration_days} dias)`,
-                  Number(siteSettings.vip_price_brl || 49.9),
-                  'vip'
-                )
-              }
-              disabled={generatingPix}
-              className="bg-gradient-to-r from-pink-600 to-purple-600 text-white text-xs font-bold px-3.5 py-1.5 rounded-full shadow-lg hover:opacity-90 transition disabled:opacity-50"
-            >
-              {generatingPix
-                ? 'Gerando...'
-                : role === 'vip'
-                  ? '👑 VIP Ativo'
-                  : `Seja VIP • ${formattedVipPrice}`}
-            </button>
-
-            {currentUser ? (
-              <Link
-                href="/account"
-                className="bg-neutral-800 hover:bg-neutral-700 text-white text-xs font-semibold px-3 py-1.5 rounded-full border border-neutral-700 transition"
-              >
-                👤 Minha Conta
-              </Link>
-            ) : (
-              <Link
-                href="/signin"
-                className="bg-white text-black hover:bg-neutral-200 text-xs font-bold px-3.5 py-1.5 rounded-full transition"
-              >
-                Entrar / Membros
-              </Link>
-            )}
-
-            <Link
-              href="/admin?role=modelo"
-              className="bg-neutral-900 hover:bg-neutral-800 text-pink-300 border border-pink-500/40 text-xs font-bold px-3 py-1.5 rounded-full transition"
-            >
-              Cadastrar Modelo
-            </Link>
-          </div>
-        </div>
-      </div>
-
-      {/* Live no Feed com prévia gratuita de 5 minutos para visitantes */}
-      {liveSettings.is_live && (
-        <div className="max-w-xl mx-auto px-4 pt-4">
-          <div className="bg-gradient-to-r from-red-600/20 via-pink-600/20 to-purple-600/20 border border-red-500/40 rounded-2xl p-3.5 space-y-3">
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              <div className="flex items-center gap-2.5">
-                <span className="px-2 py-0.5 bg-red-600 text-white text-[10px] font-black rounded-full animate-pulse">
-                  AO VIVO
-                </span>
-                <div>
-                  <p className="text-xs font-black text-white">{liveSettings.title}</p>
-                  {liveSettings.vip_only && (
-                    <p className="text-[10px] text-pink-300 font-bold">Exclusiva para VIPs</p>
-                  )}
-                </div>
-              </div>
-
-              <div className="flex items-center gap-2">
-                {!currentUser && isWatchingLive && (
-                  <span className="text-[10px] font-bold text-yellow-300 bg-yellow-500/10 border border-yellow-500/30 px-2.5 py-1 rounded-full">
-                    Grátis: {formatRemainingLiveTimer(liveSecondsWatched)}
-                  </span>
-                )}
-
-                {liveSettings.vip_only && role !== 'vip' ? (
-                  <button
-                    type="button"
-                    onClick={() =>
-                      handleCreateAsaasPayment(
-                        `Assinatura VIP (${siteSettings.vip_duration_days} dias)`,
-                        Number(siteSettings.vip_price_brl || 49.9),
-                        'vip'
-                      )
-                    }
-                    className="px-3 py-1.5 bg-pink-600 rounded-xl text-xs font-black"
-                  >
-                    Liberar VIP
-                  </button>
-                ) : (
-                  <button
-                    type="button"
-                    onClick={() => setIsWatchingLive((prev) => !prev)}
-                    className="px-3.5 py-1.5 bg-red-600 hover:bg-red-500 rounded-xl text-xs font-black"
-                  >
-                    {isWatchingLive ? 'Fechar Player' : 'Assistir Live'}
-                  </button>
-                )}
-              </div>
-            </div>
-
-            {isWatchingLive && !(liveSettings.vip_only && role !== 'vip') && (
-              <div className="relative rounded-2xl overflow-hidden bg-black border border-neutral-800 aspect-video flex items-center justify-center">
-                {showLiveRegisterWall && !currentUser ? (
-                  <div className="p-6 text-center max-w-sm space-y-3">
-                    <p className="text-sm font-black text-white">
-                      Seus 5 minutos gratuitos na live terminaram!
-                    </p>
-                    <p className="text-xs text-neutral-300">
-                      Cadastre-se gratuitamente agora para continuar assistindo à transmissão ao vivo.
-                    </p>
-                    <Link
-                      href="/signin"
-                      className="inline-block px-5 py-2.5 bg-gradient-to-r from-pink-600 to-purple-600 rounded-xl text-xs font-black text-white"
-                    >
-                      Cadastrar Grátis Agora
-                    </Link>
-                  </div>
-                ) : liveSettings.stream_url ? (
-                  <iframe
-                    src={liveSettings.stream_url}
-                    title={liveSettings.title}
-                    className="w-full h-full border-0"
-                    allow="camera; microphone; autoplay; fullscreen; encrypted-media"
-                    allowFullScreen
-                  />
-                ) : (
-                  <div className="p-6 text-center space-y-1">
-                    <p className="text-xs font-black text-pink-400">Transmissão Ao Vivo Ativa</p>
-                    <p className="text-[11px] text-neutral-400">
-                      Aguardando sinal de vídeo da sala da modelo...
-                    </p>
-                  </div>
-                )}
-              </div>
             )}
           </div>
-        </div>
-      )}
 
-      {siteSettings.show_stories && (
-        <section className="max-w-xl mx-auto px-4 py-5 overflow-x-auto flex gap-4 border-b border-neutral-900">
-          {(siteSettings.stories_json || DEFAULT_STORIES).map((item, idx) => (
-            <div
-              key={item.id || idx}
-              className="flex flex-col items-center flex-shrink-0 cursor-pointer group"
-            >
-              <div className="w-16 h-16 rounded-full p-[2px] bg-gradient-to-tr from-yellow-500 via-pink-500 to-purple-600">
-                <div className="w-full h-full rounded-full bg-neutral-950 p-0.5 overflow-hidden">
-                  <img
-                    src={item.image}
-                    alt={item.label}
-                    className="w-full h-full object-cover rounded-full group-hover:scale-110 transition duration-300"
-                  />
-                </div>
-              </div>
-              <span className="text-[11px] mt-1.5 text-neutral-400 font-semibold">{item.label}</span>
-            </div>
-          ))}
-        </section>
-      )}
-
-      {/* Feed Geral de todos os modelos aberto para quem tem o link */}
-      <main className="max-w-md mx-auto px-4 mt-6 flex flex-col gap-6">
-        {loading ? (
-          <div className="text-center py-16 text-neutral-500 text-sm">
-            Carregando acervo exclusivo...
-          </div>
-        ) : posts.length === 0 ? (
-          <div className="bg-neutral-900/80 border border-neutral-800 rounded-3xl p-8 text-center">
-            <p className="text-sm font-bold text-white mb-1">Nenhuma publicação ativa no feed</p>
-            <p className="text-xs text-neutral-400">
-              Assim que os modelos publicarem fotos ou álbuns, elas aparecerão aqui.
-            </p>
-          </div>
-        ) : (
-          posts.map((post) => {
-            const mediaList = getPostMediaList(post);
-            const coverUrl = mediaList[0] || post.media_url;
-            const postTokenCost = Math.max(1, Number(post.token_price || 10));
-            const isUnlocked = unlockedPosts.includes(post.id);
-            const isBlockedVip = post.is_vip && role !== 'vip';
-            const isBlockedSecret = post.is_secret && !isUnlocked && role !== 'vip';
-            const shouldBlur = Boolean(
-              isBlockedVip || isBlockedSecret || (post.force_blur && !isUnlocked && role !== 'vip')
-            );
-
-            const isLiked = likedPostIds.includes(post.id);
-            const postLikesCount = likeCounts[post.id] || 0;
-            const postComments = commentsByPost[post.id] || [];
-            const isCommentsExpanded = Boolean(expandedComments[post.id]);
-            const visibleComments = isCommentsExpanded ? postComments : postComments.slice(-3);
-
-            return (
-              <article
-                key={post.id}
-                className="bg-neutral-900/90 border border-neutral-800 rounded-3xl overflow-hidden shadow-2xl"
-              >
-                <div className="p-4 flex items-center justify-between">
-                  <div className="flex items-center gap-3">
-                    <div className="w-9 h-9 rounded-full bg-gradient-to-r from-pink-500 to-purple-500 p-0.5">
-                      <img
-                        src={siteSettings.avatar_url || DEFAULT_SITE_SETTINGS.avatar_url}
-                        alt="Avatar"
-                        className="w-full h-full rounded-full object-cover"
-                      />
-                    </div>
-                    <div>
-                      <h3 className="text-xs font-bold text-white">
-                        {post.creator_name || siteSettings.creator_handle}
-                      </h3>
-                      <p className="text-[10px] text-neutral-400">
-                        {post.title || siteSettings.bio_text || 'Exclusivo'}
-                      </p>
-                    </div>
-                  </div>
-                  <div className="flex items-center gap-1.5">
-                    {(post.is_album || mediaList.length > 1) && (
-                      <span className="bg-purple-500/15 text-purple-300 border border-purple-500/30 text-[10px] font-extrabold px-2 py-0.5 rounded-full">
-                        ÁLBUM ({mediaList.length})
-                      </span>
-                    )}
-                    {post.is_vip && (
-                      <span className="bg-pink-500/10 text-pink-400 border border-pink-500/30 text-[10px] font-extrabold px-2.5 py-1 rounded-full">
-                        VIP
-                      </span>
-                    )}
-                    {post.is_secret && (
-                      <span className="bg-yellow-500/10 text-yellow-400 border border-yellow-500/30 text-[10px] font-extrabold px-2.5 py-1 rounded-full">
-                        SECRETA
-                      </span>
-                    )}
-                  </div>
-                </div>
-
-                {/* Foto / Álbum clicável para Tela Cheia + Arraste para o lado */}
-                <div className="relative aspect-[4/5] bg-neutral-950 overflow-hidden">
-                  <button
-                    type="button"
-                    disabled={shouldBlur}
-                    onClick={() => openLightbox(mediaList.length ? mediaList : [coverUrl], 0)}
-                    className="block w-full h-full relative group focus:outline-none"
-                  >
-                    <img
-                      src={coverUrl}
-                      alt={post.title}
-                      className={`w-full h-full object-cover transition duration-500 ${
-                        shouldBlur
-                          ? 'blur-2xl scale-110 brightness-50'
-                          : 'group-hover:scale-[1.02] cursor-zoom-in'
-                      }`}
-                    />
-                    {!shouldBlur && (
-                      <span className="absolute bottom-3 right-3 bg-black/70 border border-white/10 text-white text-[10px] font-bold px-2.5 py-1 rounded-full">
-                        {mediaList.length > 1
-                          ? `⛶ Ver álbum (${mediaList.length}) • Arraste`
-                          : '⛶ Tela inteira'}
-                      </span>
-                    )}
-                  </button>
-
-                  {isBlockedVip && (
-                    <div className="absolute inset-0 flex flex-col items-center justify-center p-6 text-center bg-black/75 backdrop-blur-md">
-                      <div className="w-14 h-14 rounded-full bg-pink-500/20 text-pink-500 flex items-center justify-center text-2xl mb-3 border border-pink-500/40">
-                        🔒
-                      </div>
-                      <h4 className="text-base font-black mb-1">Conteúdo VIP Exclusivo</h4>
-                      <p className="text-xs text-neutral-300 mb-5">
-                        {siteSettings.vip_description} ({formattedVipPrice} /{' '}
-                        {siteSettings.vip_duration_days} dias)
-                      </p>
-                      <button
-                        onClick={() =>
-                          handleCreateAsaasPayment(
-                            `Assinatura VIP (${siteSettings.vip_duration_days} dias)`,
-                            Number(siteSettings.vip_price_brl || 49.9),
-                            'vip'
-                          )
-                        }
-                        className="w-full py-3 bg-gradient-to-r from-pink-600 to-purple-600 text-white font-bold text-xs rounded-xl shadow-lg hover:opacity-90 transition"
-                      >
-                        Desbloquear Agora ({formattedVipPrice})
-                      </button>
-                    </div>
-                  )}
-
-                  {isBlockedSecret && (
-                    <div className="absolute inset-0 flex flex-col items-center justify-center p-6 text-center bg-black/75 backdrop-blur-md">
-                      <div className="w-14 h-14 rounded-full bg-yellow-500/20 text-yellow-400 flex items-center justify-center text-2xl mb-3 border border-yellow-500/40">
-                        🪙
-                      </div>
-                      <h4 className="text-base font-black mb-1">Foto Secreta</h4>
-                      <p className="text-xs text-neutral-300 mb-5">
-                        Use {postTokenCost} Tokens do seu saldo para desbloquear esta publicação.
-                      </p>
-                      <button
-                        onClick={() => unlockSecretPost(post)}
-                        className="w-full py-3 bg-gradient-to-r from-yellow-500 to-amber-600 text-neutral-950 font-black text-xs rounded-xl shadow-lg hover:opacity-90 transition"
-                      >
-                        Abrir por {postTokenCost} Tokens
-                      </button>
-                    </div>
-                  )}
-                </div>
-
-                {/* Ações + Comentários Inline Logo Abaixo da Foto (sem popup) */}
-                <div className="p-3.5 border-t border-neutral-800 space-y-3 text-xs">
-                  <div className="flex items-center justify-between">
-                    <div className="flex items-center gap-4">
-                      <button
-                        type="button"
-                        onClick={() => handleToggleLike(post.id)}
-                        className={`flex items-center gap-1 transition font-semibold ${
-                          isLiked ? 'text-pink-500' : 'text-neutral-300 hover:text-pink-500'
-                        }`}
-                      >
-                        <span>{isLiked ? '❤️' : '🤍'}</span>
-                        <span>Curtir</span>
-                        {postLikesCount > 0 && <span>({postLikesCount})</span>}
-                      </button>
-
-                      <span className="flex items-center gap-1 text-neutral-400 font-semibold">
-                        <span>💬</span>
-                        <span>{postComments.length}</span>
-                      </span>
-                    </div>
-
-                    <button
-                      type="button"
-                      onClick={() => setIsGiftModalOpen(true)}
-                      className="flex items-center gap-1 text-yellow-400 bg-yellow-500/10 px-3 py-1.5 rounded-xl border border-yellow-500/20 hover:bg-yellow-500/20 transition font-bold"
-                    >
-                      <span>🎁</span>
-                      <span>Enviar Mimo</span>
-                    </button>
-                  </div>
-
-                  {post.description && (
-                    <p className="text-xs text-neutral-300 leading-relaxed">{post.description}</p>
-                  )}
-
-                  {/* Lista de Comentários Direta Abaixo da Foto */}
-                  <div className="pt-2 border-t border-neutral-800/80 space-y-2">
-                    {postComments.length > 3 && (
-                      <button
-                        type="button"
-                        onClick={() =>
-                          setExpandedComments((prev) => ({
-                            ...prev,
-                            [post.id]: !isCommentsExpanded
-                          }))
-                        }
-                        className="text-[11px] font-bold text-neutral-400 hover:text-white"
-                      >
-                        {isCommentsExpanded
-                          ? 'Ocultar comentários anteriores'
-                          : `Ver todos os ${postComments.length} comentários`}
-                      </button>
-                    )}
-
-                    {visibleComments.length === 0 ? (
-                      <p className="text-[11px] text-neutral-500">
-                        Seja o primeiro a comentar abaixo desta foto.
-                      </p>
-                    ) : (
-                      <div className="space-y-1.5">
-                        {visibleComments.map((c) => (
-                          <div
-                            key={c.id}
-                            className="bg-neutral-950/90 border border-neutral-800/80 rounded-xl px-3 py-1.5"
-                          >
-                            <span className="text-[11px] font-black text-pink-400 mr-1.5">
-                              {c.author_name}:
-                            </span>
-                            <span className="text-xs text-neutral-200">{c.content}</span>
-                          </div>
-                        ))}
-                      </div>
-                    )}
-
-                    <form
-                      onSubmit={(e) => handleAddCommentInline(post.id, e)}
-                      className="flex items-center gap-2 pt-1"
-                    >
-                      <input
-                        type="text"
-                        placeholder="Comente abaixo desta foto..."
-                        value={commentInputs[post.id] || ''}
-                        onChange={(e) =>
-                          setCommentInputs((prev) => ({ ...prev, [post.id]: e.target.value }))
-                        }
-                        className="flex-1 bg-neutral-950 border border-neutral-800 rounded-xl px-3 py-2 text-xs text-white placeholder:text-neutral-500 focus:outline-none focus:border-pink-500"
-                      />
-                      <button
-                        type="submit"
-                        disabled={
-                          submittingCommentPostId === post.id ||
-                          !(commentInputs[post.id] || '').trim()
-                        }
-                        className="px-3.5 py-2 bg-gradient-to-r from-pink-600 to-purple-600 rounded-xl text-xs font-black disabled:opacity-50"
-                      >
-                        {submittingCommentPostId === post.id ? '...' : 'Enviar'}
-                      </button>
-                    </form>
-                  </div>
-                </div>
-              </article>
-            );
-          })
-        )}
-      </main>
-
-      {/* Lightbox Tela Cheia com Arraste Lateral (Touch e Mouse) para Álbuns */}
-      {lightboxMedia && (
-        <div
-          className="fixed inset-0 z-50 bg-black/95 flex flex-col items-center justify-center select-none"
-          onTouchStart={(e) => handleDragStart(e.touches[0].clientX)}
-          onTouchEnd={(e) => handleDragEnd(e.changedTouches[0].clientX)}
-          onMouseDown={(e) => handleDragStart(e.clientX)}
-          onMouseUp={(e) => handleDragEnd(e.clientX)}
-        >
-          <div className="absolute top-4 left-4 right-4 flex items-center justify-between z-10">
-            <span className="text-xs font-bold bg-neutral-900/90 border border-neutral-700 px-3 py-1.5 rounded-full text-white">
-              {lightboxIndex + 1} / {lightboxMedia.length}
-              {lightboxMedia.length > 1 ? ' • Arraste para o lado' : ''}
-            </span>
+          <div className="flex items-center gap-2 shrink-0">
             <button
               type="button"
-              onClick={() => setLightboxMedia(null)}
-              className="px-4 py-1.5 rounded-full bg-neutral-900 border border-neutral-700 text-xs font-black text-white hover:bg-neutral-800"
+              onClick={() => setTokensModalOpen(true)}
+              className="inline-flex items-center gap-1.5 rounded-full bg-zinc-900 hover:bg-zinc-800 border border-amber-500/40 px-3 py-1.5 text-xs font-bold text-amber-300 transition"
             >
-              ✕ Fechar
+              <Coins className="w-3.5 h-3.5" />
+              <span>{tokensBalance}</span>
+            </button>
+
+            {!userId ? (
+              <button
+                type="button"
+                onClick={() => {
+                  setAuthMode('signup');
+                  setAuthFeedback(null);
+                  setAuthModalOpen(true);
+                }}
+                className="inline-flex items-center gap-1 rounded-full bg-gradient-to-r from-pink-600 to-purple-600 px-3 py-1.5 text-xs font-semibold text-white"
+              >
+                <UserPlus className="w-3.5 h-3.5" />
+                <span>Cadastrar</span>
+              </button>
+            ) : (
+              <a
+                href="/account"
+                className="rounded-full bg-zinc-900 hover:bg-zinc-800 border border-zinc-700 px-3 py-1.5 text-xs font-medium text-zinc-200"
+              >
+                Conta
+              </a>
+            )}
+
+            <a
+              href="/admin"
+              className="rounded-full bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 px-3 py-1.5 text-xs font-semibold text-purple-300"
+            >
+              Painel
+            </a>
+          </div>
+        </div>
+      </header>
+
+      <div className="max-w-2xl mx-auto px-4 pt-4 space-y-5">
+        {/* Banner / Card de Live Ativa */}
+        {liveState.is_live && (
+          <div className="rounded-2xl bg-gradient-to-r from-rose-950/80 via-zinc-950 to-purple-950/80 border border-rose-500/40 p-4 flex items-center justify-between gap-3">
+            <div className="min-w-0">
+              <div className="flex items-center gap-2">
+                <span className="inline-flex items-center gap-1.5 rounded-full bg-rose-600 px-2.5 py-0.5 text-[10px] font-extrabold uppercase tracking-wider text-white animate-pulse">
+                  <Radio className="w-3 h-3" />
+                  AO VIVO
+                </span>
+                <span className="text-xs text-zinc-300 truncate">
+                  {liveState.title}
+                </span>
+              </div>
+              <p className="text-[11px] text-zinc-400 mt-1">
+                Assista em tela cheia com chat e interação ao vivo.
+              </p>
+            </div>
+
+            <button
+              type="button"
+              onClick={() => setLiveFullscreen(true)}
+              className="inline-flex items-center gap-1.5 rounded-xl bg-rose-600 hover:bg-rose-500 px-3.5 py-2 text-xs font-bold text-white shrink-0 transition"
+            >
+              <Maximize2 className="w-3.5 h-3.5" />
+              <span>Tela Cheia</span>
             </button>
           </div>
+        )}
 
-          {lightboxMedia.length > 1 && (
-            <>
-              <button
-                type="button"
-                onClick={() =>
-                  setLightboxIndex(
-                    (prev) => (prev - 1 + lightboxMedia.length) % lightboxMedia.length
-                  )
-                }
-                className="hidden sm:flex absolute left-4 top-1/2 -translate-y-1/2 w-10 h-10 rounded-full bg-neutral-900/90 border border-neutral-700 items-center justify-center text-white font-black hover:bg-neutral-800"
-              >
-                ‹
-              </button>
-              <button
-                type="button"
-                onClick={() => setLightboxIndex((prev) => (prev + 1) % lightboxMedia.length)}
-                className="hidden sm:flex absolute right-4 top-1/2 -translate-y-1/2 w-10 h-10 rounded-full bg-neutral-900/90 border border-neutral-700 items-center justify-center text-white font-black hover:bg-neutral-800"
-              >
-                ›
-              </button>
-            </>
-          )}
-
-          <img
-            src={lightboxMedia[lightboxIndex]}
-            alt={`Foto ${lightboxIndex + 1}`}
-            draggable={false}
-            className="max-h-[88vh] max-w-[94vw] object-contain"
-          />
-        </div>
-      )}
-
-      {/* Modal de Cadastro Obrigatório para comprar Tokens */}
-      {authRequiredMessage && (
-        <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="bg-neutral-900 border border-neutral-800 rounded-3xl max-w-sm w-full p-6 shadow-2xl text-center space-y-4">
-            <h3 className="text-base font-black text-white">Cadastro Gratuito Necessário</h3>
-            <p className="text-xs text-neutral-300 leading-relaxed">{authRequiredMessage}</p>
-            <div className="flex flex-col gap-2">
-              <Link
-                href="/signin"
-                className="w-full py-2.5 bg-gradient-to-r from-pink-600 to-purple-600 rounded-xl text-xs font-black text-white"
-              >
-                Cadastrar Grátis / Entrar
-              </Link>
-              <button
-                type="button"
-                onClick={() => setAuthRequiredMessage(null)}
-                className="w-full py-2 bg-neutral-800 rounded-xl text-xs font-bold text-neutral-300"
-              >
-                Voltar para o Feed
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {isGiftModalOpen && (
-        <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="bg-neutral-900 border border-neutral-800 rounded-3xl max-w-sm w-full p-6 shadow-2xl space-y-4">
-            <div className="flex justify-between items-center">
-              <h3 className="text-base font-black text-yellow-400">🎁 Enviar Presente / Mimo</h3>
-              <button
-                onClick={() => setIsGiftModalOpen(false)}
-                className="text-neutral-400 hover:text-white text-sm font-bold"
-              >
-                ✕
-              </button>
-            </div>
-            <p className="text-xs text-neutral-400">
-              Seu saldo: <strong className="text-yellow-400">{tokensBalance} tokens</strong>
-            </p>
-
-            <div className="space-y-2">
-              {gifts.map((gift) => (
+        {/* Stories & Destaques */}
+        {siteInfo.show_stories && storiesList.length > 0 && (
+          <section className="space-y-2">
+            <div className="flex items-center gap-3 overflow-x-auto pb-2 no-scrollbar">
+              {storiesList.map((st, idx) => (
                 <button
-                  key={gift.id}
+                  key={st.id}
                   type="button"
-                  disabled={sendingGiftId === gift.id}
-                  onClick={() => handleSendGift(gift)}
-                  className="w-full py-3 px-4 bg-neutral-950 hover:bg-neutral-800 border border-yellow-500/25 rounded-xl text-xs font-bold flex items-center justify-between transition disabled:opacity-50"
+                  onClick={() => setStoryViewerIndex(idx)}
+                  className="flex flex-col items-center gap-1 shrink-0 group"
                 >
-                  <span>
-                    {gift.icon} {gift.name}
-                  </span>
-                  <span className="text-yellow-400">
-                    {sendingGiftId === gift.id ? 'Enviando...' : `${gift.token_cost} tokens →`}
+                  <div className="w-16 h-16 rounded-full p-0.5 bg-gradient-to-tr from-amber-400 via-pink-500 to-purple-600">
+                    <div className="w-full h-full rounded-full overflow-hidden bg-zinc-900 border-2 border-black">
+                      {isVideoMedia(st.media_url, st.media_type) ? (
+                        <video
+                          src={st.media_url}
+                          className="w-full h-full object-cover"
+                          muted
+                          playsInline
+                        />
+                      ) : (
+                        <img
+                          src={st.media_url}
+                          alt={st.title}
+                          className="w-full h-full object-cover group-hover:scale-105 transition"
+                        />
+                      )}
+                    </div>
+                  </div>
+                  <span className="text-[11px] text-zinc-300 max-w-[72px] truncate">
+                    {st.is_highlight && st.highlight_label
+                      ? st.highlight_label
+                      : st.title}
                   </span>
                 </button>
               ))}
             </div>
+          </section>
+        )}
+
+        {/* Feed de Álbuns e Postagens */}
+        <section className="space-y-6">
+          {posts.length === 0 ? (
+            <div className="rounded-2xl bg-zinc-950 border border-zinc-800 p-8 text-center text-sm text-zinc-400">
+              Nenhuma postagem publicada no momento. Acesse o{' '}
+              <a href="/admin" className="text-pink-400 underline">
+                Painel
+              </a>{' '}
+              para publicar álbuns e fotos.
+            </div>
+          ) : (
+            posts.map((post) => {
+              const items = albumItemsByPost[post.id] || [];
+              const photoUrls: AlbumItem[] =
+                items.length > 0
+                  ? items
+                  : [
+                      {
+                        id: `cover-${post.id}`,
+                        post_id: post.id,
+                        media_url: post.media_url,
+                        sort_order: 1,
+                        included_in_full_album: true,
+                        is_blurred: Boolean(post.force_blur),
+                        blur_from_here: false
+                      }
+                    ];
+
+              const activeIdx = Math.min(
+                activePhotoIndexByPost[post.id] || 0,
+                Math.max(0, photoUrls.length - 1)
+              );
+              const currentItem = photoUrls[activeIdx];
+              const currentUrl = currentItem?.media_url || post.media_url;
+              const isBlurred = isPhotoBlurredForUser(
+                post,
+                photoUrls,
+                activeIdx,
+                currentItem
+              );
+              const activeUnlock = getAlbumUnlockForPost(post.id);
+              const isAlbumPost = Boolean(post.is_album) || photoUrls.length > 1;
+              const albumPrice = Number(post.album_price || 0);
+
+              return (
+                <article
+                  key={post.id}
+                  className="rounded-2xl bg-zinc-950 border border-zinc-800/90 overflow-hidden shadow-xl"
+                >
+                  {/* Cabeçalho do Post / Álbum */}
+                  <div className="p-3.5 flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <div className="w-9 h-9 rounded-full bg-gradient-to-tr from-pink-500 to-purple-600 flex items-center justify-center text-xs font-bold text-white shrink-0">
+                        {siteInfo.creator_handle.replace('@', '').slice(0, 2).toUpperCase()}
+                      </div>
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-2">
+                          <h2 className="text-sm font-bold text-white truncate">
+                            {post.title}
+                          </h2>
+                          {isAlbumPost && (
+                            <span className="inline-flex items-center gap-1 rounded-full bg-purple-500/20 border border-purple-400/40 px-2 py-0.5 text-[10px] font-semibold text-purple-200 shrink-0">
+                              <ImageIcon className="w-3 h-3" />
+                              {photoUrls.length}{' '}
+                              {photoUrls.length === 1 ? 'foto' : 'fotos'}
+                            </span>
+                          )}
+                        </div>
+                        <p className="text-[11px] text-zinc-400 truncate">
+                          {siteInfo.creator_handle}
+                          {activeUnlock
+                            ? ` • Liberado (${formatRemainingDays(
+                                activeUnlock.unlocked_until
+                              )})`
+                            : ''}
+                        </p>
+                      </div>
+                    </div>
+
+                    {isAlbumPost && albumPrice > 0 && !activeUnlock && userRole !== 'vip' && (
+                      <button
+                        type="button"
+                        onClick={() => handleBuyFullAlbum(post)}
+                        className="inline-flex items-center gap-1.5 rounded-xl bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 px-3 py-1.5 text-xs font-bold text-white shrink-0 transition"
+                      >
+                        <Unlock className="w-3.5 h-3.5" />
+                        <span>Álbum 10d • {formatBrl(albumPrice)}</span>
+                      </button>
+                    )}
+                  </div>
+
+                  {/* Mídia Principal com Blur Seletivo e Controles do Álbum */}
+                  <div className="relative bg-black aspect-[4/5] max-h-[540px] w-full overflow-hidden">
+                    {isVideoMedia(currentUrl, post.media_type) ? (
+                      <video
+                        src={currentUrl}
+                        controls={!isBlurred}
+                        playsInline
+                        className={`w-full h-full object-cover transition duration-300 ${
+                          isBlurred ? 'blur-2xl scale-110 brightness-75' : ''
+                        }`}
+                      />
+                    ) : (
+                      <img
+                        src={currentUrl}
+                        alt={`${post.title} - foto ${activeIdx + 1}`}
+                        className={`w-full h-full object-cover transition duration-300 ${
+                          isBlurred ? 'blur-2xl scale-110 brightness-75' : ''
+                        }`}
+                      />
+                    )}
+
+                    {/* Overlay quando a foto atual está com blur */}
+                    {isBlurred && (
+                      <div className="absolute inset-0 bg-black/45 flex flex-col items-center justify-center p-5 text-center space-y-3">
+                        <div className="w-11 h-11 rounded-full bg-zinc-900/90 border border-pink-500/50 flex items-center justify-center text-pink-400">
+                          <Lock className="w-5 h-5" />
+                        </div>
+                        <div className="space-y-1">
+                          <p className="text-sm font-bold text-white">
+                            Foto {activeIdx + 1} de {photoUrls.length} bloqueada
+                          </p>
+                          <p className="text-xs text-zinc-300 max-w-xs">
+                            {isAlbumPost && albumPrice > 0
+                              ? `Compre o álbum completo por ${formatBrl(
+                                  albumPrice
+                                )} e libere o acesso por 10 dias.`
+                              : 'Assine o VIP para desbloquear o conteúdo.'}
+                          </p>
+                        </div>
+
+                        <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
+                          {isAlbumPost && albumPrice > 0 && (
+                            <button
+                              type="button"
+                              onClick={() => handleBuyFullAlbum(post)}
+                              className="inline-flex items-center gap-1.5 rounded-xl bg-gradient-to-r from-pink-600 to-purple-600 hover:from-pink-500 hover:to-purple-500 px-4 py-2 text-xs font-bold text-white shadow-lg"
+                            >
+                              <Unlock className="w-3.5 h-3.5" />
+                              <span>
+                                Comprar Álbum (10 dias) • {formatBrl(albumPrice)}
+                              </span>
+                            </button>
+                          )}
+
+                          <button
+                            type="button"
+                            onClick={() =>
+                              openPixCheckout({
+                                type: 'vip',
+                                title: `Acesso VIP (${siteInfo.vip_duration_days} dias)`,
+                                value: siteInfo.vip_price_brl
+                              })
+                            }
+                            className="inline-flex items-center gap-1.5 rounded-xl bg-amber-500/20 hover:bg-amber-500/30 border border-amber-400/50 px-3.5 py-2 text-xs font-bold text-amber-200"
+                          >
+                            <Crown className="w-3.5 h-3.5" />
+                            <span>VIP {formatBrl(siteInfo.vip_price_brl)}</span>
+                          </button>
+                        </div>
+                      </div>
+                    )}
+
+                    {/* Setas de navegação entre fotos do álbum */}
+                    {photoUrls.length > 1 && (
+                      <>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setActivePhotoIndexByPost((prev) => ({
+                              ...prev,
+                              [post.id]:
+                                activeIdx === 0
+                                  ? photoUrls.length - 1
+                                  : activeIdx - 1
+                            }))
+                          }
+                          aria-label="Foto anterior"
+                          className="absolute left-2.5 top-1/2 -translate-y-1/2 w-8 h-8 rounded-full bg-black/65 hover:bg-black/85 border border-white/15 flex items-center justify-center text-white"
+                        >
+                          <ChevronLeft className="w-4 h-4" />
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setActivePhotoIndexByPost((prev) => ({
+                              ...prev,
+                              [post.id]:
+                                activeIdx >= photoUrls.length - 1
+                                  ? 0
+                                  : activeIdx + 1
+                            }))
+                          }
+                          aria-label="Próxima foto"
+                          className="absolute right-2.5 top-1/2 -translate-y-1/2 w-8 h-8 rounded-full bg-black/65 hover:bg-black/85 border border-white/15 flex items-center justify-center text-white"
+                        >
+                          <ChevronRight className="w-4 h-4" />
+                        </button>
+
+                        <div className="absolute bottom-3 left-1/2 -translate-x-1/2 flex items-center gap-1.5 bg-black/60 px-2.5 py-1 rounded-full">
+                          {photoUrls.map((it, dotIdx) => (
+                            <button
+                              key={it.id}
+                              type="button"
+                              onClick={() =>
+                                setActivePhotoIndexByPost((prev) => ({
+                                  ...prev,
+                                  [post.id]: dotIdx
+                                }))
+                              }
+                              className={`h-1.5 rounded-full transition-all ${
+                                dotIdx === activeIdx
+                                  ? 'w-4 bg-pink-400'
+                                  : 'w-1.5 bg-white/45'
+                              }`}
+                            />
+                          ))}
+                        </div>
+                      </>
+                    )}
+                  </div>
+
+                  {/* Faixa de miniaturas para ver todas as fotos do álbum diretamente no feed */}
+                  {photoUrls.length > 1 && (
+                    <div className="px-3.5 pt-3 flex items-center gap-2 overflow-x-auto pb-1">
+                      {photoUrls.map((item, thumbIdx) => {
+                        const thumbBlurred = isPhotoBlurredForUser(
+                          post,
+                          photoUrls,
+                          thumbIdx,
+                          item
+                        );
+                        const isCurrent = thumbIdx === activeIdx;
+
+                        return (
+                          <button
+                            key={item.id}
+                            type="button"
+                            onClick={() =>
+                              setActivePhotoIndexByPost((prev) => ({
+                                ...prev,
+                                [post.id]: thumbIdx
+                              }))
+                            }
+                            className={`relative w-14 h-14 rounded-lg overflow-hidden shrink-0 border-2 transition ${
+                              isCurrent
+                                ? 'border-pink-500 scale-105'
+                                : 'border-zinc-800 opacity-75 hover:opacity-100'
+                            }`}
+                          >
+                            {isVideoMedia(item.media_url) ? (
+                              <video
+                                src={item.media_url}
+                                className={`w-full h-full object-cover ${
+                                  thumbBlurred ? 'blur-sm' : ''
+                                }`}
+                                muted
+                              />
+                            ) : (
+                              <img
+                                src={item.media_url}
+                                alt={`Miniatura ${thumbIdx + 1}`}
+                                className={`w-full h-full object-cover ${
+                                  thumbBlurred ? 'blur-sm' : ''
+                                }`}
+                              />
+                            )}
+                            {thumbBlurred && (
+                              <span className="absolute inset-0 bg-black/45 flex items-center justify-center">
+                                <Lock className="w-3.5 h-3.5 text-pink-300" />
+                              </span>
+                            )}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
+
+                  {/* Ações e Descrição */}
+                  <div className="p-3.5 space-y-2">
+                    <div className="flex items-center justify-between">
+                      <div className="flex items-center gap-3">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const nextLiked = !likedIds[post.id];
+                            setLikedIds((prev) => ({
+                              ...prev,
+                              [post.id]: nextLiked
+                            }));
+                            setLikeCounts((prev) => ({
+                              ...prev,
+                              [post.id]:
+                                (prev[post.id] || 0) + (nextLiked ? 1 : -1)
+                            }));
+                          }}
+                          className="inline-flex items-center gap-1.5 text-xs font-semibold text-zinc-200 hover:text-pink-400"
+                        >
+                          <Heart
+                            className={`w-5 h-5 ${
+                              likedIds[post.id]
+                                ? 'fill-pink-500 text-pink-500'
+                                : ''
+                            }`}
+                          />
+                          <span>{likeCounts[post.id] ?? 0}</span>
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={() => setGiftTargetPost(post)}
+                          className="inline-flex items-center gap-1.5 text-xs font-semibold text-amber-300 hover:text-amber-200"
+                        >
+                          <Gift className="w-5 h-5" />
+                          <span>Enviar Presente</span>
+                        </button>
+                      </div>
+
+                      {isAlbumPost && albumPrice > 0 && !activeUnlock && (
+                        <button
+                          type="button"
+                          onClick={() => handleBuyFullAlbum(post)}
+                          className="text-xs font-bold text-emerald-400 hover:text-emerald-300"
+                        >
+                          Desbloquear álbum (10d) →
+                        </button>
+                      )}
+                    </div>
+
+                    {post.description && (
+                      <p className="text-xs text-zinc-300 leading-relaxed">
+                        {post.description}
+                      </p>
+                    )}
+                  </div>
+                </article>
+              );
+            })
+          )}
+        </section>
+      </div>
+
+      {/* Visualizador de Story / Destaque em Tela Cheia */}
+      {activeStory && storyViewerIndex !== null && (
+        <div className="fixed inset-0 z-50 bg-black flex flex-col justify-between">
+          <div className="p-4 flex items-center justify-between bg-gradient-to-b from-black/80 to-transparent z-10">
+            <div className="flex items-center gap-2.5">
+              <span className="text-sm font-bold text-white">
+                {activeStory.highlight_label || activeStory.title}
+              </span>
+              <span className="text-xs text-zinc-400">
+                ({storyViewerIndex + 1}/{storiesList.length})
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={() => setStoryViewerIndex(null)}
+              className="w-9 h-9 rounded-full bg-zinc-900/90 border border-zinc-700 flex items-center justify-center text-white"
+            >
+              <X className="w-5 h-5" />
+            </button>
+          </div>
+
+          <div className="flex-1 relative flex items-center justify-center overflow-hidden">
+            {isVideoMedia(activeStory.media_url, activeStory.media_type) ? (
+              <video
+                src={activeStory.media_url}
+                autoPlay
+                controls
+                playsInline
+                className="w-full h-full object-contain max-h-screen"
+              />
+            ) : (
+              <img
+                src={activeStory.media_url}
+                alt={activeStory.title}
+                className="w-full h-full object-contain max-h-screen"
+              />
+            )}
+
+            {storiesList.length > 1 && (
+              <>
+                <button
+                  type="button"
+                  onClick={() =>
+                    setStoryViewerIndex((prev) =>
+                      prev === null
+                        ? null
+                        : prev === 0
+                        ? storiesList.length - 1
+                        : prev - 1
+                    )
+                  }
+                  className="absolute left-3 top-1/2 -translate-y-1/2 w-10 h-10 rounded-full bg-black/60 text-white flex items-center justify-center"
+                >
+                  <ChevronLeft className="w-5 h-5" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    setStoryViewerIndex((prev) =>
+                      prev === null
+                        ? null
+                        : prev >= storiesList.length - 1
+                        ? 0
+                        : prev + 1
+                    )
+                  }
+                  className="absolute right-3 top-1/2 -translate-y-1/2 w-10 h-10 rounded-full bg-black/60 text-white flex items-center justify-center"
+                >
+                  <ChevronRight className="w-5 h-5" />
+                </button>
+              </>
+            )}
+          </div>
+
+          <div className="p-4 bg-gradient-to-t from-black/85 to-transparent text-xs text-zinc-300">
+            {activeStory.title}
+          </div>
+        </div>
+      )}
+
+      {/* Visualizador de Live em Tela Cheia (Estilo TikTok) */}
+      {liveState.is_live && liveFullscreen && (
+        <div className="fixed inset-0 z-50 bg-black flex flex-col justify-between">
+          <div className="p-4 flex items-center justify-between bg-gradient-to-b from-black/85 via-black/40 to-transparent z-10">
+            <div className="flex items-center gap-2.5">
+              <span className="inline-flex items-center gap-1.5 rounded-full bg-rose-600 px-2.5 py-0.5 text-[11px] font-extrabold text-white">
+                <Radio className="w-3.5 h-3.5" />
+                AO VIVO
+              </span>
+              <span className="text-sm font-bold text-white">
+                {liveState.title}
+              </span>
+            </div>
+
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setGiftTargetPost(posts[0] || null)}
+                className="inline-flex items-center gap-1 rounded-full bg-amber-500/20 border border-amber-400/50 px-3 py-1.5 text-xs font-bold text-amber-200"
+              >
+                <Gift className="w-3.5 h-3.5" />
+                <span>Presente</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setLiveFullscreen(false)}
+                className="w-9 h-9 rounded-full bg-zinc-900/90 border border-zinc-700 flex items-center justify-center text-white"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+          </div>
+
+          <div className="flex-1 relative flex items-center justify-center bg-zinc-950 overflow-hidden">
+            {liveState.stream_url ? (
+              isVideoMedia(liveState.stream_url) ? (
+                <video
+                  src={liveState.stream_url}
+                  autoPlay
+                  controls
+                  playsInline
+                  className="w-full h-full object-contain"
+                />
+              ) : (
+                <iframe
+                  src={liveState.stream_url}
+                  title={liveState.title}
+                  allow="camera; microphone; autoplay; fullscreen"
+                  className="w-full h-full border-0"
+                />
+              )
+            ) : (
+              <div className="text-center p-6 space-y-2">
+                <Radio className="w-10 h-10 text-rose-500 mx-auto animate-pulse" />
+                <p className="text-sm font-bold text-white">
+                  {liveState.title}
+                </p>
+                <p className="text-xs text-zinc-400">
+                  Transmissão ativa — interaja pelo chat abaixo.
+                </p>
+              </div>
+            )}
+
+            {/* Chat sobreposto */}
+            <div className="absolute bottom-20 left-4 right-4 max-w-md space-y-1.5 pointer-events-none">
+              {liveChatMessages.slice(-4).map((m) => (
+                <div
+                  key={m.id}
+                  className="rounded-xl bg-black/65 backdrop-blur-sm border border-white/10 px-3 py-1.5 text-xs"
+                >
+                  <span className="font-bold text-pink-300 mr-1.5">
+                    {m.sender}:
+                  </span>
+                  <span className="text-zinc-100">{m.text}</span>
+                </div>
+              ))}
+            </div>
+          </div>
+
+          <form
+            onSubmit={handleSendLiveChat}
+            className="p-3.5 bg-zinc-950/95 border-t border-zinc-800 flex items-center gap-2"
+          >
+            <input
+              type="text"
+              value={liveChatInput}
+              onChange={(e) => setLiveChatInput(e.target.value)}
+              placeholder="Enviar mensagem na live..."
+              className="flex-1 rounded-full bg-zinc-900 border border-zinc-700 px-4 py-2 text-xs text-white focus:outline-none focus:border-pink-500"
+            />
+            <button
+              type="submit"
+              className="rounded-full bg-pink-600 hover:bg-pink-500 p-2.5 text-white"
+            >
+              <Send className="w-4 h-4" />
+            </button>
+          </form>
+        </div>
+      )}
+
+      {/* Modal de Cadastro / Login (para compra de álbum / conta) */}
+      {authModalOpen && (
+        <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="w-full max-w-md rounded-2xl bg-zinc-950 border border-zinc-800 p-6 space-y-4">
+            <div className="flex items-center justify-between">
+              <h3 className="text-base font-bold text-white">
+                {authMode === 'signup'
+                  ? 'Criar Conta para Comprar Álbum'
+                  : 'Entrar na Conta'}
+              </h3>
+              <button
+                type="button"
+                onClick={() => {
+                  setAuthModalOpen(false);
+                  setPendingAlbumAfterAuth(null);
+                }}
+                className="text-zinc-400 hover:text-white"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            {authFeedback && (
+              <p className="text-xs text-amber-200 bg-amber-950/50 border border-amber-500/30 rounded-xl p-3">
+                {authFeedback}
+              </p>
+            )}
+
+            <form onSubmit={handleAuthSubmit} className="space-y-3">
+              <input
+                type="email"
+                value={authEmailInput}
+                onChange={(e) => setAuthEmailInput(e.target.value)}
+                placeholder="Seu e-mail"
+                className="w-full rounded-xl bg-zinc-900 border border-zinc-700 px-3.5 py-2.5 text-sm text-white"
+              />
+              <input
+                type="password"
+                value={authPasswordInput}
+                onChange={(e) => setAuthPasswordInput(e.target.value)}
+                placeholder="Sua senha (mín. 6 caracteres)"
+                className="w-full rounded-xl bg-zinc-900 border border-zinc-700 px-3.5 py-2.5 text-sm text-white"
+              />
+              <button
+                type="submit"
+                disabled={authLoading}
+                className="w-full rounded-xl bg-gradient-to-r from-pink-600 to-purple-600 py-2.5 text-sm font-bold text-white"
+              >
+                {authLoading
+                  ? 'Aguarde...'
+                  : authMode === 'signup'
+                  ? 'Cadastrar e Gerar Pix'
+                  : 'Entrar e Gerar Pix'}
+              </button>
+            </form>
 
             <button
               type="button"
-              onClick={() => {
-                setIsGiftModalOpen(false);
-                handleOpenTokensPurchase();
-              }}
-              className="w-full py-2 bg-neutral-800 hover:bg-neutral-700 rounded-xl text-xs font-bold text-neutral-200"
+              onClick={() =>
+                setAuthMode((m) => (m === 'signup' ? 'signin' : 'signup'))
+              }
+              className="w-full text-xs text-zinc-400 hover:text-white"
             >
-              + Recarregar Tokens via Pix
+              {authMode === 'signup'
+                ? 'Já tem conta? Entrar'
+                : 'Ainda não tem conta? Cadastrar'}
             </button>
           </div>
         </div>
       )}
 
-      {isTokensModalOpen && currentUser && (
+      {/* Modal de Pacotes de Tokens */}
+      {tokensModalOpen && (
         <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="bg-neutral-900 border border-neutral-800 rounded-3xl max-w-sm w-full p-6 shadow-2xl">
-            <div className="flex justify-between items-center mb-3">
-              <h3 className="text-base font-black text-yellow-400">
-                🪙 {tokenSettings.popup_title}
+          <div className="w-full max-w-md rounded-2xl bg-zinc-950 border border-zinc-800 p-6 space-y-4">
+            <div className="flex items-center justify-between">
+              <h3 className="text-base font-bold text-amber-300 flex items-center gap-2">
+                <Coins className="w-4 h-4" />
+                Recarregar Tokens
               </h3>
               <button
-                onClick={() => setIsTokensModalOpen(false)}
-                className="text-neutral-400 hover:text-white text-sm font-bold"
+                type="button"
+                onClick={() => setTokensModalOpen(false)}
+                className="text-zinc-400 hover:text-white"
               >
-                ✕
+                <X className="w-5 h-5" />
               </button>
             </div>
-            <p className="text-xs text-neutral-400 mb-4">{tokenSettings.popup_subtitle}</p>
 
-            <div className="flex flex-col gap-2.5 mb-4">
-              {tokenPackages.map((pack) => {
-                const bonus = Math.floor(
-                  (Number(pack.tokens_amount) * (Number(tokenSettings.bonus_percent) || 0)) / 100
-                );
-                const totalTokens = Number(pack.tokens_amount) + bonus;
-                return (
-                  <button
-                    key={pack.id}
-                    onClick={() => {
-                      setIsTokensModalOpen(false);
-                      handleCreateAsaasPayment(
-                        `Pacote ${pack.label} (${totalTokens} Tokens)`,
-                        Number(pack.price_brl),
-                        'tokens',
-                        totalTokens
-                      );
-                    }}
-                    className={`w-full py-3 px-4 bg-neutral-950 hover:bg-neutral-800 border rounded-xl text-xs font-bold text-left flex justify-between items-center transition ${
-                      pack.is_popular ? 'border-pink-500/50' : 'border-yellow-500/30'
-                    }`}
-                  >
-                    <div>
-                      <div className="flex items-center gap-1.5">
-                        <span>
-                          {pack.tokens_amount} Tokens — R${' '}
-                          {Number(pack.price_brl).toFixed(2).replace('.', ',')}
-                        </span>
-                        {pack.badge && (
-                          <span className="text-[10px] bg-pink-600/25 text-pink-300 px-1.5 py-0.5 rounded-full">
-                            {pack.badge}
-                          </span>
-                        )}
-                      </div>
-                      {bonus > 0 && (
-                        <p className="text-[10px] text-cyan-400 mt-0.5">
-                          +{bonus} tokens bônus ({totalTokens} no total)
-                        </p>
-                      )}
-                    </div>
-                    <span className="text-yellow-400">Comprar →</span>
-                  </button>
-                );
-              })}
+            <div className="space-y-2.5">
+              {(tokenPackages.length > 0
+                ? tokenPackages
+                : [
+                    {
+                      id: 'default-20',
+                      label: 'Pacote 20 Tokens',
+                      tokens_amount: 20,
+                      price_brl: 29.9
+                    },
+                    {
+                      id: 'default-50',
+                      label: 'Pacote 50 Tokens',
+                      tokens_amount: 50,
+                      price_brl: 69.9
+                    }
+                  ]
+              ).map((pkg) => (
+                <button
+                  key={pkg.id}
+                  type="button"
+                  onClick={() => {
+                    setTokensModalOpen(false);
+                    openPixCheckout({
+                      type: 'tokens',
+                      title: `${pkg.label} (${pkg.tokens_amount} tokens)`,
+                      value: Number(pkg.price_brl),
+                      tokensAmount: Number(pkg.tokens_amount)
+                    });
+                  }}
+                  className="w-full flex items-center justify-between rounded-xl bg-zinc-900 hover:bg-zinc-800 border border-zinc-700 px-4 py-3 text-left transition"
+                >
+                  <div>
+                    <p className="text-sm font-bold text-white">{pkg.label}</p>
+                    <p className="text-xs text-amber-300">
+                      +{pkg.tokens_amount} tokens
+                    </p>
+                  </div>
+                  <span className="text-sm font-extrabold text-emerald-400">
+                    {formatBrl(Number(pkg.price_brl))}
+                  </span>
+                </button>
+              ))}
             </div>
-
-            {tokenSettings.allow_custom_amount && (
-              <div className="bg-neutral-950 border border-neutral-800 rounded-2xl p-3 space-y-2.5">
-                <div className="flex items-center justify-between text-[11px] text-neutral-400">
-                  <span>Quantidade avulsa</span>
-                  <span>Mín.: {tokenSettings.min_tokens_purchase} tokens</span>
-                </div>
-                <div className="flex items-center gap-2">
-                  <input
-                    type="number"
-                    min={tokenSettings.min_tokens_purchase}
-                    value={customTokensQty}
-                    onChange={(e) => setCustomTokensQty(Number(e.target.value))}
-                    className="w-24 bg-neutral-900 border border-neutral-700 rounded-xl px-2.5 py-2 text-xs font-bold text-white"
-                  />
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const totalTokens = effectiveCustomQty + customBonusTokens;
-                      setIsTokensModalOpen(false);
-                      handleCreateAsaasPayment(
-                        `${totalTokens} Tokens Avulsos`,
-                        Number(customTotalBrl.toFixed(2)),
-                        'tokens',
-                        totalTokens
-                      );
-                    }}
-                    className="flex-1 py-2 px-3 bg-gradient-to-r from-yellow-500 to-amber-600 text-neutral-950 font-black text-xs rounded-xl hover:opacity-90 transition"
-                  >
-                    Gerar Pix R$ {customTotalBrl.toFixed(2).replace('.', ',')}
-                  </button>
-                </div>
-                {customBonusTokens > 0 && (
-                  <p className="text-[10px] text-cyan-400 font-semibold">
-                    Você recebe {effectiveCustomQty + customBonusTokens} tokens (inclui +
-                    {customBonusTokens} bônus)
-                  </p>
-                )}
-              </div>
-            )}
           </div>
         </div>
       )}
 
-      {pixModalData && (
-        <div className="fixed inset-0 z-50 bg-black/85 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="bg-neutral-900 border border-neutral-800 rounded-3xl max-w-sm w-full p-6 text-center shadow-2xl">
-            <h3 className="text-base font-black mb-1">{pixModalData.title}</h3>
-            <p className="text-lg font-black text-green-400 mb-4">{pixModalData.price}</p>
+      {/* Modal de Presentes */}
+      {giftTargetPost && (
+        <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="w-full max-w-md rounded-2xl bg-zinc-950 border border-zinc-800 p-6 space-y-4">
+            <div className="flex items-center justify-between">
+              <h3 className="text-base font-bold text-white">
+                Enviar Presente • {giftTargetPost.title}
+              </h3>
+              <button
+                type="button"
+                onClick={() => setGiftTargetPost(null)}
+                className="text-zinc-400 hover:text-white"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
 
-            {pixModalData.encodedImage && (
-              <div className="bg-white p-3 rounded-2xl inline-block mb-4">
-                <img
-                  src={`data:image/png;base64,${pixModalData.encodedImage}`}
-                  alt="QR Code Pix"
-                  className="w-44 h-44"
-                />
-              </div>
+            <div className="grid grid-cols-2 gap-2.5">
+              {(gifts.length > 0
+                ? gifts
+                : [
+                    { id: 'g1', name: 'Rosa', icon: '🌹', token_cost: 5 },
+                    { id: 'g2', name: 'Champagne', icon: '🥂', token_cost: 15 },
+                    { id: 'g3', name: 'Coroa', icon: '👑', token_cost: 30 },
+                    { id: 'g4', name: 'Diamante', icon: '💎', token_cost: 50 }
+                  ]
+              ).map((g) => (
+                <button
+                  key={g.id}
+                  type="button"
+                  onClick={() => handleSendGiftToPost(g)}
+                  className="rounded-xl bg-zinc-900 hover:bg-zinc-800 border border-zinc-700 p-3 text-center space-y-1 transition"
+                >
+                  <div className="text-2xl">{g.icon}</div>
+                  <div className="text-xs font-bold text-white">{g.name}</div>
+                  <div className="text-[11px] text-amber-300">
+                    {g.token_cost} tokens
+                  </div>
+                </button>
+              ))}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Modal de Pagamento Pix */}
+      {pixCheckout.open && (
+        <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="w-full max-w-md rounded-2xl bg-zinc-950 border border-zinc-800 p-6 space-y-4">
+            <div className="flex items-center justify-between">
+              <h3 className="text-base font-bold text-emerald-400 flex items-center gap-2">
+                <QrCode className="w-4 h-4" />
+                Pagamento via Pix
+              </h3>
+              <button
+                type="button"
+                onClick={() => {
+                  setPixCheckout((prev) => ({ ...prev, open: false }));
+                  loadFeedData();
+                }}
+                className="text-zinc-400 hover:text-white"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <div className="rounded-xl bg-zinc-900/80 border border-zinc-800 p-3.5">
+              <p className="text-sm font-bold text-white">{pixCheckout.title}</p>
+              <p className="text-lg font-extrabold text-emerald-400 mt-0.5">
+                {formatBrl(pixCheckout.value)}
+              </p>
+              {pixCheckout.type === 'album' && (
+                <p className="text-xs text-zinc-400 mt-1">
+                  Após a confirmação do Pix, o acesso ao álbum fica liberado por{' '}
+                  <strong className="text-white">10 dias</strong>.
+                </p>
+              )}
+            </div>
+
+            {pixCheckout.loading && (
+              <p className="text-xs text-zinc-400 text-center py-6">
+                Gerando QR Code Pix...
+              </p>
             )}
 
-            {pixModalData.payload && (
-              <div className="mb-4">
-                <p className="text-[11px] text-neutral-400 mb-1">Pix Copia e Cola:</p>
-                <input
-                  type="text"
-                  readOnly
-                  value={pixModalData.payload}
-                  className="w-full bg-neutral-950 border border-neutral-800 rounded-xl p-2 text-[11px] text-neutral-300 mb-2"
-                />
+            {pixCheckout.error && (
+              <p className="text-xs text-rose-300 bg-rose-950/50 border border-rose-500/30 rounded-xl p-3">
+                {pixCheckout.error}
+              </p>
+            )}
+
+            {!pixCheckout.loading && !pixCheckout.error && (
+              <div className="space-y-3">
+                {pixCheckout.encodedImage && (
+                  <div className="flex justify-center">
+                    <img
+                      src={`data:image/png;base64,${pixCheckout.encodedImage}`}
+                      alt="QR Code Pix"
+                      className="w-44 h-44 rounded-xl bg-white p-2"
+                    />
+                  </div>
+                )}
+
+                {pixCheckout.payload && (
+                  <div className="space-y-1.5">
+                    <label className="block text-xs text-zinc-400">
+                      Pix Copia e Cola
+                    </label>
+                    <div className="flex items-center gap-2">
+                      <input
+                        type="text"
+                        readOnly
+                        value={pixCheckout.payload}
+                        className="flex-1 rounded-xl bg-zinc-900 border border-zinc-700 px-3 py-2 text-xs text-zinc-200 font-mono"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (
+                            typeof navigator !== 'undefined' &&
+                            pixCheckout.payload
+                          ) {
+                            navigator.clipboard?.writeText(pixCheckout.payload);
+                            setPixCheckout((prev) => ({
+                              ...prev,
+                              copied: true
+                            }));
+                          }
+                        }}
+                        className="inline-flex items-center gap-1 rounded-xl bg-emerald-600 hover:bg-emerald-500 px-3 py-2 text-xs font-bold text-white"
+                      >
+                        {pixCheckout.copied ? (
+                          <>
+                            <Check className="w-3.5 h-3.5" />
+                            <span>Copiado</span>
+                          </>
+                        ) : (
+                          <>
+                            <Copy className="w-3.5 h-3.5" />
+                            <span>Copiar</span>
+                          </>
+                        )}
+                      </button>
+                    </div>
+                  </div>
+                )}
+
                 <button
+                  type="button"
                   onClick={() => {
-                    navigator.clipboard.writeText(pixModalData.payload!);
-                    alert('Código Pix copiado!');
+                    loadFeedData();
+                    setPixCheckout((prev) => ({ ...prev, open: false }));
                   }}
-                  className="w-full py-2.5 bg-green-600 hover:bg-green-500 text-white font-bold text-xs rounded-xl transition"
+                  className="w-full rounded-xl bg-zinc-800 hover:bg-zinc-700 py-2.5 text-xs font-bold text-white"
                 >
-                  Copiar Código Pix
+                  Já paguei — Atualizar Acesso
                 </button>
               </div>
             )}
-
-            {pixModalData.invoiceUrl && (
-              <a
-                href={pixModalData.invoiceUrl}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="block w-full py-3 bg-gradient-to-r from-pink-600 to-purple-600 text-white font-bold text-xs rounded-xl mb-3"
-              >
-                Abrir Link de Pagamento Asaas ↗
-              </a>
-            )}
-
-            <button
-              onClick={() => setPixModalData(null)}
-              className="text-xs text-neutral-400 hover:text-white mt-1"
-            >
-              Fechar
-            </button>
           </div>
         </div>
       )}
