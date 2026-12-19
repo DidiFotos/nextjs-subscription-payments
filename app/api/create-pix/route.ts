@@ -1,20 +1,29 @@
 import { NextResponse } from 'next/server';
+import { createClient } from '@/utils/supabase/server';
 
 export const dynamic = 'force-dynamic';
 
 export async function POST(req: Request) {
   try {
-    const { title, value, type, tokensAmount, userId, userEmail, cpfCnpj } =
-      await req.json();
+    const body = await req.json();
+    const {
+      title,
+      value,
+      type,
+      tokensAmount,
+      userId,
+      userEmail,
+      cpfCnpj,
+      albumId,
+      postId,
+      albumTitle
+    } = body || {};
 
     const apiKey = process.env.ASAAS_API_KEY;
-    const isSandbox =
-      process.env.ASAAS_ENV === 'sandbox' ||
-      String(apiKey || '').startsWith('$aact_hmlg_');
+    const isSandbox = process.env.ASAAS_ENV === 'sandbox';
     const baseUrl = isSandbox
       ? 'https://sandbox.asaas.com/api/v3'
       : 'https://api.asaas.com/v3';
-
     const defaultNotifyEmail =
       process.env.DEFAULT_NOTIFY_EMAIL || 'diegopixcaixa01@gmail.com';
     const fallbackCpfCnpj = String(
@@ -32,15 +41,45 @@ export async function POST(req: Request) {
     }
 
     const numericValue = Number(value);
-    if (!numericValue || numericValue <= 0) {
+    if (!Number.isFinite(numericValue) || numericValue <= 0) {
       return NextResponse.json(
         { error: 'Valor da cobrança inválido.' },
         { status: 400 }
       );
     }
 
+    // Identifica o usuário autenticado se disponível no cookie de sessão
+    let resolvedUserId: string | null = userId ? String(userId).trim() : null;
+    let resolvedUserEmail: string = String(userEmail || '').trim().toLowerCase();
+
+    try {
+      const supabase = createClient();
+      const {
+        data: { user }
+      } = await supabase.auth.getUser();
+      if (user?.id) {
+        resolvedUserId = user.id;
+      }
+      if (user?.email) {
+        resolvedUserEmail = user.email.trim().toLowerCase();
+      }
+    } catch {
+      // Mantém os valores recebidos no body caso não haja sessão no cookie
+    }
+
+    const purchaseType: 'vip' | 'tokens' | 'album' =
+      type === 'vip' ? 'vip' : type === 'album' ? 'album' : 'tokens';
+
+    const targetAlbumId = String(albumId || postId || '').trim() || null;
+    if (purchaseType === 'album' && !targetAlbumId) {
+      return NextResponse.json(
+        { error: 'Álbum não informado para compra.' },
+        { status: 400 }
+      );
+    }
+
     // 1. Busca ou cria cliente no Asaas
-    const emailToUse = String(userEmail || '').trim() || defaultNotifyEmail;
+    const emailToUse = resolvedUserEmail || defaultNotifyEmail;
     let customerId: string | null = null;
 
     const searchRes = await fetch(
@@ -51,14 +90,13 @@ export async function POST(req: Request) {
     );
     const searchData = await searchRes.json();
 
-    if (searchData?.data?.length > 0) {
-      customerId = searchData.data[0].id;
+    if (Array.isArray(searchData?.data) && searchData.data.length > 0) {
+      customerId = String(searchData.data[0].id);
     } else {
       const customerPayload: Record<string, string> = {
         name: emailToUse.split('@')[0] || 'Membro VIP',
         email: emailToUse
       };
-
       if (fallbackCpfCnpj) {
         customerPayload.cpfCnpj = fallbackCpfCnpj;
       }
@@ -73,7 +111,7 @@ export async function POST(req: Request) {
       });
       const createdCustomer = await createCustomerRes.json();
 
-      if (!createCustomerRes.ok || !createdCustomer.id) {
+      if (!createCustomerRes.ok || !createdCustomer?.id) {
         return NextResponse.json(
           {
             error:
@@ -83,15 +121,16 @@ export async function POST(req: Request) {
           { status: 400 }
         );
       }
-      customerId = createdCustomer.id;
+      customerId = String(createdCustomer.id);
     }
 
-    // 2. Cria cobrança Pix no Asaas (externalReference compacto <= 100 chars)
+    // 2. Cria cobrança Pix no Asaas (vencimento para amanhã)
     const dueDate = new Date(Date.now() + 86400000).toISOString().split('T')[0];
-    const safeType = type === 'vip' ? 'v' : 't';
-    const safeTokens = Math.max(0, Math.floor(Number(tokensAmount) || 0));
-    const safeUserId = String(userId || '').trim();
-    const compactRef = `${safeType}|${safeTokens}|${safeUserId}`.slice(0, 100);
+    const resolvedTitle =
+      String(title || albumTitle || '').trim() ||
+      (purchaseType === 'album'
+        ? 'Álbum Completo (Acesso 10 Dias) - DidiFotos VIP'
+        : 'Assinatura / Tokens DidiFotos VIP');
 
     const paymentRes = await fetch(`${baseUrl}/payments`, {
       method: 'POST',
@@ -104,16 +143,24 @@ export async function POST(req: Request) {
         billingType: 'PIX',
         value: numericValue,
         dueDate,
-        description: String(title || 'Assinatura / Tokens DidiFotos VIP').slice(
-          0,
-          100
-        ),
-        externalReference: compactRef
+        description: resolvedTitle,
+        externalReference: JSON.stringify({
+          userId: resolvedUserId,
+          userEmail: emailToUse,
+          type: purchaseType,
+          albumId: targetAlbumId,
+          tokensAmount:
+            purchaseType === 'tokens'
+              ? Math.max(0, Math.floor(Number(tokensAmount) || 0))
+              : 0,
+          accessDays: purchaseType === 'album' ? 10 : 0,
+          title: resolvedTitle
+        })
       })
     });
-
     const paymentData = await paymentRes.json();
-    if (!paymentRes.ok || !paymentData.id) {
+
+    if (!paymentRes.ok || !paymentData?.id) {
       return NextResponse.json(
         {
           error:
@@ -137,7 +184,10 @@ export async function POST(req: Request) {
       paymentId: paymentData.id,
       encodedImage: qrData?.encodedImage || null,
       payload: qrData?.payload || null,
-      invoiceUrl: paymentData?.invoiceUrl || null
+      invoiceUrl: paymentData?.invoiceUrl || null,
+      purchaseType,
+      albumId: targetAlbumId,
+      accessDays: purchaseType === 'album' ? 10 : null
     });
   } catch (error) {
     console.error('Erro na rota /api/create-pix:', error);
