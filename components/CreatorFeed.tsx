@@ -9,24 +9,14 @@ import {
   Coins,
   Copy,
   Crown,
-  ExternalLink,
-  Eye,
-  EyeOff,
-  Flame,
   Gift,
   Heart,
   Image as ImageIcon,
   Lock,
   Maximize2,
-  MessageCircle,
-  Minimize2,
-  Play,
-  Plus,
   QrCode,
   Radio,
   Send,
-  ShieldCheck,
-  Sparkles,
   Unlock,
   UserPlus,
   X
@@ -116,6 +106,13 @@ interface PixCheckoutState {
   copied?: boolean;
 }
 
+interface CreatorFeedProps {
+  user?: {
+    id?: string | null;
+    email?: string | null;
+  } | null;
+}
+
 function isVideoMedia(url: string, mediaType?: string | null) {
   if (mediaType === 'video') return true;
   return /\.(mp4|webm|mov|m4v)(\?|$)/i.test(String(url || '').trim());
@@ -134,12 +131,14 @@ function formatRemainingDays(isoDate: string) {
   return `${days} ${days === 1 ? 'dia restante' : 'dias restantes'}`;
 }
 
-export default function CreatorFeed() {
+export default function CreatorFeed({ user }: CreatorFeedProps) {
   const supabase = useMemo(() => createClient() as any, []);
 
   // Usuário / perfil
-  const [userId, setUserId] = useState<string | null>(null);
-  const [userEmail, setUserEmail] = useState<string | null>(null);
+  const [userId, setUserId] = useState<string | null>(user?.id || null);
+  const [userEmail, setUserEmail] = useState<string | null>(
+    user?.email ? user.email.trim().toLowerCase() : null
+  );
   const [userRole, setUserRole] = useState<string>('free');
   const [tokensBalance, setTokensBalance] = useState<number>(0);
 
@@ -224,12 +223,13 @@ export default function CreatorFeed() {
   const loadFeedData = useCallback(async () => {
     try {
       const {
-        data: { user }
+        data: { user: authUser }
       } = await supabase.auth.getUser();
 
-      let currentUserId: string | null = user?.id || null;
+      let currentUserId: string | null = authUser?.id || user?.id || null;
       let currentUserEmail: string | null =
-        user?.email?.trim().toLowerCase() || null;
+        authUser?.email?.trim().toLowerCase() ||
+        (user?.email ? user.email.trim().toLowerCase() : null);
 
       setUserId(currentUserId);
       setUserEmail(currentUserEmail);
@@ -364,7 +364,7 @@ export default function CreatorFeed() {
     } catch {
       // Mantém estado atual em caso de falha de rede temporária
     }
-  }, [supabase]);
+  }, [supabase, user?.email, user?.id]);
 
   useEffect(() => {
     loadFeedData();
@@ -858,7 +858,10 @@ export default function CreatorFeed() {
                   <div className="p-3.5 flex items-center justify-between gap-2">
                     <div className="flex items-center gap-2.5 min-w-0">
                       <div className="w-9 h-9 rounded-full bg-gradient-to-tr from-pink-500 to-purple-600 flex items-center justify-center text-xs font-bold text-white shrink-0">
-                        {siteInfo.creator_handle.replace('@', '').slice(0, 2).toUpperCase()}
+                        {siteInfo.creator_handle
+                          .replace('@', '')
+                          .slice(0, 2)
+                          .toUpperCase()}
                       </div>
                       <div className="min-w-0">
                         <div className="flex items-center gap-2">
@@ -884,16 +887,19 @@ export default function CreatorFeed() {
                       </div>
                     </div>
 
-                    {isAlbumPost && albumPrice > 0 && !activeUnlock && userRole !== 'vip' && (
-                      <button
-                        type="button"
-                        onClick={() => handleBuyFullAlbum(post)}
-                        className="inline-flex items-center gap-1.5 rounded-xl bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 px-3 py-1.5 text-xs font-bold text-white shrink-0 transition"
-                      >
-                        <Unlock className="w-3.5 h-3.5" />
-                        <span>Álbum 10d • {formatBrl(albumPrice)}</span>
-                      </button>
-                    )}
+                    {isAlbumPost &&
+                      albumPrice > 0 &&
+                      !activeUnlock &&
+                      userRole !== 'vip' && (
+                        <button
+                          type="button"
+                          onClick={() => handleBuyFullAlbum(post)}
+                          className="inline-flex items-center gap-1.5 rounded-xl bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 px-3 py-1.5 text-xs font-bold text-white shrink-0 transition"
+                        >
+                          <Unlock className="w-3.5 h-3.5" />
+                          <span>Álbum 10d • {formatBrl(albumPrice)}</span>
+                        </button>
+                      )}
                   </div>
 
                   {/* Mídia Principal com Blur Seletivo e Controles do Álbum */}
@@ -917,7 +923,6 @@ export default function CreatorFeed() {
                       />
                     )}
 
-                    {/* Overlay quando a foto atual está com blur */}
                     {isBlurred && (
                       <div className="absolute inset-0 bg-black/45 flex flex-col items-center justify-center p-5 text-center space-y-3">
                         <div className="w-11 h-11 rounded-full bg-zinc-900/90 border border-pink-500/50 flex items-center justify-center text-pink-400">
@@ -968,7 +973,6 @@ export default function CreatorFeed() {
                       </div>
                     )}
 
-                    {/* Setas de navegação entre fotos do álbum */}
                     {photoUrls.length > 1 && (
                       <>
                         <button
@@ -1291,7 +1295,6 @@ export default function CreatorFeed() {
               </div>
             )}
 
-            {/* Chat sobreposto */}
             <div className="absolute bottom-20 left-4 right-4 max-w-md space-y-1.5 pointer-events-none">
               {liveChatMessages.slice(-4).map((m) => (
                 <div
@@ -1328,7 +1331,7 @@ export default function CreatorFeed() {
         </div>
       )}
 
-      {/* Modal de Cadastro / Login (para compra de álbum / conta) */}
+      {/* Modal de Cadastro / Login */}
       {authModalOpen && (
         <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4">
           <div className="w-full max-w-md rounded-2xl bg-zinc-950 border border-zinc-800 p-6 space-y-4">
