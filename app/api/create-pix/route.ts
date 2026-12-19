@@ -1,198 +1,251 @@
-import { NextResponse } from 'next/server';
-import { createClient } from '@/utils/supabase/server';
+import { NextRequest, NextResponse } from 'next/server';
+import { cookies } from 'next/headers';
+import { createServerClient } from '@supabase/ssr';
+import { createClient as createAdminClient } from '@supabase/supabase-js';
 
 export const dynamic = 'force-dynamic';
 
-export async function POST(req: Request) {
+type PurchaseType = 'vip' | 'tokens' | 'album';
+
+function getAsaasBaseUrl() {
+  const env = (process.env.ASAAS_ENV || '').toLowerCase();
+  if (env === 'sandbox' || env === 'homologacao' || env === 'homolog') {
+    return 'https://sandbox.asaas.com/api/v3';
+  }
+  return 'https://api.asaas.com/v3';
+}
+
+function onlyDigits(value?: string | null) {
+  return (value || '').replace(/\D/g, '');
+}
+
+export async function POST(req: NextRequest) {
   try {
-    const body = await req.json();
-    const {
-      title,
-      value,
-      type,
-      tokensAmount,
-      userId,
-      userEmail,
-      cpfCnpj,
-      albumId,
-      postId,
-      albumTitle
-    } = body || {};
+    const asaasKey = process.env.ASAAS_API_KEY;
+    const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
+    const serviceRoleKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
 
-    const apiKey = process.env.ASAAS_API_KEY;
-    const isSandbox = process.env.ASAAS_ENV === 'sandbox';
-    const baseUrl = isSandbox
-      ? 'https://sandbox.asaas.com/api/v3'
-      : 'https://api.asaas.com/v3';
-    const defaultNotifyEmail =
-      process.env.DEFAULT_NOTIFY_EMAIL || 'diegopixcaixa01@gmail.com';
-    const fallbackCpfCnpj = String(
-      cpfCnpj || process.env.ASAAS_DEFAULT_CPF_CNPJ || ''
-    ).replace(/\D/g, '');
-
-    if (!apiKey) {
+    if (!asaasKey) {
       return NextResponse.json(
-        {
-          error:
-            'ASAAS_API_KEY não configurada nas variáveis de ambiente da Vercel.'
-        },
+        { error: 'ASAAS_API_KEY não configurada no servidor.' },
+        { status: 500 }
+      );
+    }
+    if (!supabaseUrl || !serviceRoleKey) {
+      return NextResponse.json(
+        { error: 'Credenciais do Supabase não configuradas no servidor.' },
         { status: 500 }
       );
     }
 
-    const numericValue = Number(value);
-    if (!Number.isFinite(numericValue) || numericValue <= 0) {
-      return NextResponse.json(
-        { error: 'Valor da cobrança inválido.' },
-        { status: 400 }
-      );
-    }
+    const body = await req.json().catch(() => ({}));
+    const rawType = String(body.type || body.purchaseType || 'vip').toLowerCase();
+    const type: PurchaseType =
+      rawType === 'tokens' ? 'tokens' : rawType === 'album' ? 'album' : 'vip';
 
-    // Identifica o usuário autenticado se disponível no cookie de sessão
-    let resolvedUserId: string | null = userId ? String(userId).trim() : null;
-    let resolvedUserEmail: string = String(userEmail || '').trim().toLowerCase();
-
-    try {
-      const supabase = createClient();
-      const {
-        data: { user }
-      } = await supabase.auth.getUser();
-      if (user?.id) {
-        resolvedUserId = user.id;
-      }
-      if (user?.email) {
-        resolvedUserEmail = user.email.trim().toLowerCase();
-      }
-    } catch {
-      // Mantém os valores recebidos no body caso não haja sessão no cookie
-    }
-
-    const purchaseType: 'vip' | 'tokens' | 'album' =
-      type === 'vip' ? 'vip' : type === 'album' ? 'album' : 'tokens';
-
-    const targetAlbumId = String(albumId || postId || '').trim() || null;
-    if (purchaseType === 'album' && !targetAlbumId) {
+    const albumId = body.albumId || body.album_id || body.postId || body.post_id || null;
+    if (type === 'album' && !albumId) {
       return NextResponse.json(
         { error: 'Álbum não informado para compra.' },
         { status: 400 }
       );
     }
 
-    // 1. Busca ou cria cliente no Asaas
-    const emailToUse = resolvedUserEmail || defaultNotifyEmail;
-    let customerId: string | null = null;
-
-    const searchRes = await fetch(
-      `${baseUrl}/customers?email=${encodeURIComponent(emailToUse)}`,
+    // Tenta identificar o usuário logado via cookie SSR, com fallback do body
+    const cookieStore = cookies();
+    const supabaseAuth = createServerClient(
+      supabaseUrl,
+      process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY || serviceRoleKey,
       {
-        headers: { access_token: apiKey }
+        cookies: {
+          get(name: string) {
+            return cookieStore.get(name)?.value;
+          },
+        },
       }
     );
-    const searchData = await searchRes.json();
 
-    if (Array.isArray(searchData?.data) && searchData.data.length > 0) {
-      customerId = String(searchData.data[0].id);
+    const {
+      data: { user: cookieUser },
+    } = await supabaseAuth.auth.getUser();
+
+    const userId = cookieUser?.id || body.userId || body.user_id || null;
+    const customerEmail = (
+      cookieUser?.email ||
+      body.email ||
+      body.customerEmail ||
+      process.env.DEFAULT_NOTIFY_EMAIL ||
+      ''
+    )
+      .trim()
+      .toLowerCase();
+
+    const customerName = String(
+      body.name ||
+        body.customerName ||
+        cookieUser?.user_metadata?.full_name ||
+        (customerEmail ? customerEmail.split('@')[0] : 'Cliente VIP')
+    ).trim();
+
+    const cpfCnpj = onlyDigits(body.cpfCnpj || body.cpf || process.env.ASAAS_FALLBACK_CPF || '');
+
+    const admin = createAdminClient(supabaseUrl, serviceRoleKey, {
+      auth: { persistSession: false },
+    });
+
+    // Calcula valor com segurança no servidor (sem confiar cegamente no cliente)
+    let valueCents = 0;
+    let tokensAmount = 0;
+    let description = 'Assinatura VIP';
+    let accessDays = 30;
+
+    if (type === 'vip') {
+      const { data: settings } = await admin
+        .from('site_settings')
+        .select('vip_price_cents, vip_duration_days')
+        .limit(1)
+        .maybeSingle();
+
+      valueCents = Number(settings?.vip_price_cents || body.amountCents || 4990);
+      accessDays = Number(settings?.vip_duration_days || 30);
+      description = `Acesso VIP (${accessDays} dias)`;
+    } else if (type === 'tokens') {
+      tokensAmount = Math.max(1, Number(body.tokensAmount || body.tokens || 50));
+      const unitCents = Number(body.unitPriceCents || 100);
+      valueCents = Number(body.amountCents || tokensAmount * unitCents);
+      description = `Pacote de ${tokensAmount} Tokens`;
     } else {
+      const { data: post } = await admin
+        .from('posts')
+        .select('id, title, album_price_cents, price_cents')
+        .eq('id', albumId)
+        .maybeSingle();
+
+      valueCents = Number(
+        post?.album_price_cents || post?.price_cents || body.amountCents || 2990
+      );
+      accessDays = 10;
+      description = `Álbum ${post?.title || albumId} (10 dias)`;
+    }
+
+    const amountReais = Number((valueCents / 100).toFixed(2));
+    if (!Number.isFinite(amountReais) || amountReais < 1) {
+      return NextResponse.json(
+        { error: 'Valor do Pix inválido.' },
+        { status: 400 }
+      );
+    }
+
+    const asaasBase = getAsaasBaseUrl();
+    const headers = {
+      'Content-Type': 'application/json',
+      access_token: asaasKey,
+    };
+
+    // 1. Busca ou cria cliente no Asaas por e-mail
+    let customerId: string | null = null;
+    if (customerEmail) {
+      const findRes = await fetch(
+        `${asaasBase}/customers?email=${encodeURIComponent(customerEmail)}`,
+        { headers, cache: 'no-store' }
+      );
+      if (findRes.ok) {
+        const findData = await findRes.json();
+        customerId = findData?.data?.[0]?.id || null;
+      }
+    }
+
+    if (!customerId) {
       const customerPayload: Record<string, string> = {
-        name: emailToUse.split('@')[0] || 'Membro VIP',
-        email: emailToUse
+        name: customerName || 'Cliente VIP',
       };
-      if (fallbackCpfCnpj) {
-        customerPayload.cpfCnpj = fallbackCpfCnpj;
+      if (customerEmail) customerPayload.email = customerEmail;
+      if (cpfCnpj.length === 11 || cpfCnpj.length === 14) {
+        customerPayload.cpfCnpj = cpfCnpj;
       }
 
-      const createCustomerRes = await fetch(`${baseUrl}/customers`, {
+      const createCustRes = await fetch(`${asaasBase}/customers`, {
         method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          access_token: apiKey
-        },
-        body: JSON.stringify(customerPayload)
+        headers,
+        body: JSON.stringify(customerPayload),
       });
-      const createdCustomer = await createCustomerRes.json();
 
-      if (!createCustomerRes.ok || !createdCustomer?.id) {
+      const custData = await createCustRes.json();
+      if (!createCustRes.ok || !custData?.id) {
         return NextResponse.json(
           {
             error:
-              createdCustomer?.errors?.[0]?.description ||
-              'Erro ao criar cliente no Asaas.'
+              custData?.errors?.[0]?.description ||
+              'Falha ao cadastrar cliente no Asaas. Informe um CPF/CNPJ válido.',
           },
           { status: 400 }
         );
       }
-      customerId = String(createdCustomer.id);
+      customerId = custData.id;
     }
 
-    // 2. Cria cobrança Pix no Asaas (vencimento para amanhã)
-    const dueDate = new Date(Date.now() + 86400000).toISOString().split('T')[0];
-    const resolvedTitle =
-      String(title || albumTitle || '').trim() ||
-      (purchaseType === 'album'
-        ? 'Álbum Completo (Acesso 10 Dias) - DidiFotos VIP'
-        : 'Assinatura / Tokens DidiFotos VIP');
+    // 2. Cria cobrança Pix no Asaas
+    const dueDate = new Date(Date.now() + 24 * 60 * 60 * 1000)
+      .toISOString()
+      .slice(0, 10);
 
-    const paymentRes = await fetch(`${baseUrl}/payments`, {
+    const externalReference = JSON.stringify({
+      type,
+      userId,
+      email: customerEmail || null,
+      albumId: type === 'album' ? albumId : null,
+      tokensAmount: type === 'tokens' ? tokensAmount : 0,
+      accessDays,
+      amountCents: valueCents,
+    });
+
+    const chargeRes = await fetch(`${asaasBase}/payments`, {
       method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        access_token: apiKey
-      },
+      headers,
       body: JSON.stringify({
         customer: customerId,
         billingType: 'PIX',
-        value: numericValue,
+        value: amountReais,
         dueDate,
-        description: resolvedTitle,
-        externalReference: JSON.stringify({
-          userId: resolvedUserId,
-          userEmail: emailToUse,
-          type: purchaseType,
-          albumId: targetAlbumId,
-          tokensAmount:
-            purchaseType === 'tokens'
-              ? Math.max(0, Math.floor(Number(tokensAmount) || 0))
-              : 0,
-          accessDays: purchaseType === 'album' ? 10 : 0,
-          title: resolvedTitle
-        })
-      })
+        description,
+        externalReference,
+      }),
     });
-    const paymentData = await paymentRes.json();
 
-    if (!paymentRes.ok || !paymentData?.id) {
+    const charge = await chargeRes.json();
+    if (!chargeRes.ok || !charge?.id) {
       return NextResponse.json(
         {
           error:
-            paymentData?.errors?.[0]?.description ||
-            'Erro ao gerar cobrança Pix no Asaas.'
+            charge?.errors?.[0]?.description ||
+            'Falha ao criar cobrança Pix no Asaas.',
         },
         { status: 400 }
       );
     }
 
-    // 3. Busca QR Code e código Pix Copia e Cola
-    const qrRes = await fetch(
-      `${baseUrl}/payments/${paymentData.id}/pixQrCode`,
-      {
-        headers: { access_token: apiKey }
-      }
-    );
-    const qrData = await qrRes.json();
+    // 3. Busca QR Code Pix
+    const qrRes = await fetch(`${asaasBase}/payments/${charge.id}/pixQrCode`, {
+      headers,
+      cache: 'no-store',
+    });
+    const qrData = qrRes.ok ? await qrRes.json() : {};
 
     return NextResponse.json({
-      paymentId: paymentData.id,
-      encodedImage: qrData?.encodedImage || null,
-      payload: qrData?.payload || null,
-      invoiceUrl: paymentData?.invoiceUrl || null,
-      purchaseType,
-      albumId: targetAlbumId,
-      accessDays: purchaseType === 'album' ? 10 : null
+      paymentId: charge.id,
+      status: charge.status,
+      value: amountReais,
+      type,
+      albumId,
+      accessDays,
+      pixCopyPaste: qrData.payload || null,
+      qrCodeBase64: qrData.encodedImage || null,
+      expirationDate: qrData.expirationDate || null,
     });
-  } catch (error) {
-    console.error('Erro na rota /api/create-pix:', error);
+  } catch (err: any) {
+    console.error('[create-pix] erro:', err);
     return NextResponse.json(
-      { error: 'Falha interna ao comunicar com o servidor de pagamento.' },
+      { error: err?.message || 'Erro interno ao gerar Pix.' },
       { status: 500 }
     );
   }

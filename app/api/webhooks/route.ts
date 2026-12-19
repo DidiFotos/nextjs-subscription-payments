@@ -1,323 +1,166 @@
-import { NextResponse } from 'next/server';
-import { createAdminClient } from '@/utils/supabase/admin-client';
+import { NextRequest, NextResponse } from 'next/server';
+import { createClient } from '@supabase/supabase-js';
 
 export const dynamic = 'force-dynamic';
 
-const DEFAULT_NOTIFY_EMAIL =
-  process.env.DEFAULT_NOTIFY_EMAIL || 'diegopixcaixa01@gmail.com';
-const PAID_EVENTS = new Set(['PAYMENT_RECEIVED', 'PAYMENT_CONFIRMED']);
-const ALBUM_ACCESS_DAYS = 10;
+const CONFIRMED_EVENTS = new Set([
+  'PAYMENT_RECEIVED',
+  'PAYMENT_CONFIRMED',
+  'PAYMENT_CREDIT_CARD_CAPTURE_SUCCEEDED',
+]);
 
-type ParsedExternalRef = {
-  type: 'vip' | 'tokens' | 'album';
-  tokensAmount: number;
-  userId: string | null;
-  userEmail: string;
-  albumId: string | null;
-  title: string;
-};
-
-function parseExternalRef(rawRef: unknown): ParsedExternalRef {
-  if (typeof rawRef === 'string' && rawRef.trim()) {
-    try {
-      const parsed = JSON.parse(rawRef);
-      const rawType = String(parsed?.type || '').trim();
-      const type: 'vip' | 'tokens' | 'album' =
-        rawType === 'vip'
-          ? 'vip'
-          : rawType === 'album'
-          ? 'album'
-          : 'tokens';
-
-      return {
-        type,
-        tokensAmount:
-          type === 'tokens'
-            ? Math.max(0, Math.floor(Number(parsed?.tokensAmount) || 0))
-            : 0,
-        userId: parsed?.userId ? String(parsed.userId).trim() : null,
-        userEmail: String(parsed?.userEmail || DEFAULT_NOTIFY_EMAIL)
-          .trim()
-          .toLowerCase(),
-        albumId: parsed?.albumId
-          ? String(parsed.albumId).trim()
-          : parsed?.postId
-          ? String(parsed.postId).trim()
-          : null,
-        title: String(parsed?.title || 'Pagamento Asaas')
-      };
-    } catch {
-      // Fallback para texto simples
-    }
+function parseRef(raw?: string | null) {
+  if (!raw) return {};
+  try {
+    return JSON.parse(raw);
+  } catch {
+    return {};
   }
-
-  return {
-    type: 'tokens',
-    tokensAmount: 0,
-    userId: null,
-    userEmail: DEFAULT_NOTIFY_EMAIL,
-    albumId: null,
-    title: 'Pagamento Asaas'
-  };
 }
 
-export async function POST(req: Request) {
+export async function POST(req: NextRequest) {
   try {
-    const expectedToken = process.env.ASAAS_WEBHOOK_TOKEN?.trim();
+    const expectedToken = process.env.ASAAS_WEBHOOK_TOKEN;
     if (expectedToken) {
-      const receivedToken =
-        req.headers.get('asaas-access-token')?.trim() || '';
+      const receivedToken = req.headers.get('asaas-access-token');
       if (receivedToken !== expectedToken) {
-        return NextResponse.json(
-          { error: 'Token do webhook inválido.' },
-          { status: 401 }
-        );
+        return NextResponse.json({ error: 'Token inválido' }, { status: 401 });
       }
     }
 
-    const body = await req.json();
-    const eventId = String(body?.id || '').trim();
-    const eventType = String(body?.event || '').trim();
-    const payment = body?.payment || {};
-    const paymentId = payment?.id ? String(payment.id).trim() : null;
-
-    if (!eventId || !eventType) {
-      return NextResponse.json(
-        { error: 'Payload de webhook incompleto.' },
-        { status: 400 }
-      );
+    const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
+    const serviceRoleKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
+    if (!supabaseUrl || !serviceRoleKey) {
+      return NextResponse.json({ error: 'Supabase não configurado' }, { status: 500 });
     }
 
-    const supabase = createAdminClient();
+    const payload = await req.json().catch(() => null);
+    const event = String(payload?.event || '');
+    const payment = payload?.payment;
 
-    // 1. Idempotência: verifica se o evento já foi processado
-    const { data: existingEvent } = await supabase
+    if (!payment?.id || !CONFIRMED_EVENTS.has(event)) {
+      return NextResponse.json({ received: true, ignored: event || 'no-event' });
+    }
+
+    const admin = createClient(supabaseUrl, serviceRoleKey, {
+      auth: { persistSession: false },
+    });
+
+    // Idempotência: evita processar o mesmo pagamento duas vezes
+    const { data: existingPayment } = await admin
       .from('processed_payments')
-      .select('id, event_id')
-      .eq('event_id', eventId)
+      .select('id')
+      .eq('payment_id', payment.id)
       .maybeSingle();
 
-    if (existingEvent) {
-      return NextResponse.json({
-        ok: true,
-        duplicate: true,
-        eventId
-      });
+    if (existingPayment) {
+      return NextResponse.json({ received: true, duplicate: true });
     }
 
-    const meta = parseExternalRef(payment?.externalReference);
-    const amountPaid = Number(payment?.value ?? 0);
+    const ref = parseRef(payment.externalReference);
+    const type: 'vip' | 'tokens' | 'album' =
+      ref.type === 'tokens' ? 'tokens' : ref.type === 'album' ? 'album' : 'vip';
 
-    // Registra o evento antes da ação de negócio
-    const { error: insertEventErr } = await supabase
-      .from('processed_payments')
-      .insert([
-        {
-          event_id: eventId,
-          payment_id: paymentId,
-          event_type: eventType,
-          purchase_type: meta.type,
-          tokens_credited: PAID_EVENTS.has(eventType) ? meta.tokensAmount : 0,
-          target_email: meta.userEmail,
-          raw_payload: body
-        }
-      ]);
+    const userId: string | null = ref.userId || null;
+    const email: string | null = ref.email ? String(ref.email).toLowerCase() : null;
+    const albumId: string | null = ref.albumId || null;
+    const tokensAmount = Number(ref.tokensAmount || 0);
+    const accessDays = Number(ref.accessDays || (type === 'album' ? 10 : 30));
+    const amountCents = Math.round(Number(payment.value || 0) * 100);
 
-    if (insertEventErr) {
-      if (String(insertEventErr.code || '') === '23505') {
-        return NextResponse.json({ ok: true, duplicate: true, eventId });
-      }
-      return NextResponse.json(
-        { error: `Erro ao registrar evento: ${insertEventErr.message}` },
-        { status: 500 }
-      );
-    }
+    // 1. Compra de Álbum (10 dias de acesso)
+    if (type === 'album' && albumId) {
+      const expiresAt = new Date(
+        Date.now() + accessDays * 24 * 60 * 60 * 1000
+      ).toISOString();
 
-    let unlockedUntilIso: string | null = null;
-
-    if (PAID_EVENTS.has(eventType)) {
-      let profileRow: {
-        id: string;
-        email: string | null;
-        role: string | null;
-        tokens_balance: number | null;
-      } | null = null;
-
-      if (meta.userId) {
-        const { data } = await supabase
-          .from('profiles')
-          .select('id, email, role, tokens_balance')
-          .eq('id', meta.userId)
+      let existingUnlock: { id: string } | null = null;
+      if (userId) {
+        const { data } = await admin
+          .from('album_unlocks')
+          .select('id')
+          .eq('post_id', albumId)
+          .eq('user_id', userId)
           .maybeSingle();
-        profileRow = data;
+        existingUnlock = data;
+      } else if (email) {
+        const { data } = await admin
+          .from('album_unlocks')
+          .select('id')
+          .eq('post_id', albumId)
+          .eq('user_email', email)
+          .maybeSingle();
+        existingUnlock = data;
       }
 
-      if (
-        !profileRow &&
-        meta.userEmail &&
-        meta.userEmail !== DEFAULT_NOTIFY_EMAIL
-      ) {
-        const { data } = await supabase
-          .from('profiles')
-          .select('id, email, role, tokens_balance')
-          .ilike('email', meta.userEmail)
-          .maybeSingle();
-        profileRow = data;
-      }
-
-      if (meta.type === 'vip' && profileRow?.id) {
-        let vipDays = 30;
-        const { data: siteCfg } = await supabase
-          .from('site_settings')
-          .select('vip_duration_days')
-          .eq('id', 1)
-          .maybeSingle();
-
-        if (siteCfg?.vip_duration_days) {
-          vipDays = Math.max(1, Number(siteCfg.vip_duration_days));
-        }
-
-        const vipUntil = new Date(
-          Date.now() + vipDays * 24 * 60 * 60 * 1000
-        ).toISOString();
-
-        await supabase
-          .from('profiles')
+      if (existingUnlock) {
+        await admin
+          .from('album_unlocks')
           .update({
-            role: 'vip',
-            vip_until: vipUntil,
-            updated_at: new Date().toISOString()
+            expires_at: expiresAt,
+            payment_id: payment.id,
+            amount_cents: amountCents,
           })
-          .eq('id', profileRow.id);
-      } else if (
-        meta.type === 'tokens' &&
-        meta.tokensAmount > 0 &&
-        profileRow?.id
-      ) {
-        const currentBalance = Math.max(
-          0,
-          Number(profileRow.tokens_balance ?? 0)
-        );
-        const nextBalance = currentBalance + meta.tokensAmount;
+          .eq('id', existingUnlock.id);
+      } else {
+        await admin.from('album_unlocks').insert({
+          post_id: albumId,
+          user_id: userId,
+          user_email: email,
+          expires_at: expiresAt,
+          payment_id: payment.id,
+          amount_cents: amountCents,
+        });
+      }
+    }
 
-        await supabase
+    // 2. Compra de Tokens
+    if (type === 'tokens' && tokensAmount > 0 && (userId || email)) {
+      const query = admin.from('profiles').select('id, tokens_balance');
+      const { data: profile } = userId
+        ? await query.eq('id', userId).maybeSingle()
+        : await query.eq('email', email!).maybeSingle();
+
+      if (profile) {
+        const nextBalance = Number(profile.tokens_balance || 0) + tokensAmount;
+        await admin
           .from('profiles')
-          .update({
-            tokens_balance: nextBalance,
-            updated_at: new Date().toISOString()
-          })
-          .eq('id', profileRow.id);
-      } else if (meta.type === 'album' && meta.albumId) {
-        const now = new Date();
-        unlockedUntilIso = new Date(
-          now.getTime() + ALBUM_ACCESS_DAYS * 24 * 60 * 60 * 1000
-        ).toISOString();
-
-        const targetUserId = profileRow?.id || meta.userId || null;
-        const targetEmail =
-          profileRow?.email?.trim().toLowerCase() ||
-          (meta.userEmail && meta.userEmail !== DEFAULT_NOTIFY_EMAIL
-            ? meta.userEmail
-            : null);
-
-        if (targetUserId) {
-          await supabase.from('album_unlocks').upsert(
-            [
-              {
-                post_id: meta.albumId,
-                user_id: targetUserId,
-                user_email: targetEmail,
-                payment_id: paymentId,
-                event_id: eventId,
-                amount_brl: Number.isFinite(amountPaid) ? amountPaid : 0,
-                unlocked_at: now.toISOString(),
-                unlocked_until: unlockedUntilIso,
-                updated_at: now.toISOString()
-              }
-            ],
-            { onConflict: 'post_id,user_id' }
-          );
-        } else if (targetEmail) {
-          await supabase.from('album_unlocks').upsert(
-            [
-              {
-                post_id: meta.albumId,
-                user_id: null,
-                user_email: targetEmail,
-                payment_id: paymentId,
-                event_id: eventId,
-                amount_brl: Number.isFinite(amountPaid) ? amountPaid : 0,
-                unlocked_at: now.toISOString(),
-                unlocked_until: unlockedUntilIso,
-                updated_at: now.toISOString()
-              }
-            ],
-            { onConflict: 'post_id,user_email' }
-          );
-        }
+          .update({ tokens_balance: nextBalance })
+          .eq('id', profile.id);
       }
     }
 
-    // Dispara notificação para o e-mail configurado
-    const origin = new URL(req.url).origin;
-    const notifyEventType =
-      meta.type === 'vip'
-        ? 'vip_purchase'
-        : meta.type === 'album'
-        ? 'album_purchase'
-        : 'token_purchase';
+    // 3. Assinatura VIP
+    if (type === 'vip' && (userId || email)) {
+      const vipUntil = new Date(
+        Date.now() + accessDays * 24 * 60 * 60 * 1000
+      ).toISOString();
 
-    const subject =
-      meta.type === 'vip'
-        ? `Novo Pagamento VIP Confirmado R$ ${amountPaid
-            .toFixed(2)
-            .replace('.', ',')}`
-        : meta.type === 'album'
-        ? `Novo Álbum Comprado (10 dias) R$ ${amountPaid
-            .toFixed(2)
-            .replace('.', ',')}`
-        : `Nova Recarga de Tokens Confirmada ${meta.tokensAmount} tokens`;
+      const query = admin.from('profiles').select('id');
+      const { data: profile } = userId
+        ? await query.eq('id', userId).maybeSingle()
+        : await query.eq('email', email!).maybeSingle();
 
-    const detailsLines = [
-      `Evento Asaas: ${eventType} (${eventId})`,
-      `Cobrança: ${paymentId || 'N/A'}`,
-      `Valor: R$ ${amountPaid.toFixed(2).replace('.', ',')}`,
-      `Cliente/E-mail: ${meta.userEmail}`
-    ];
-
-    if (meta.type === 'tokens') {
-      detailsLines.push(`Tokens creditados: ${meta.tokensAmount}`);
-    } else if (meta.type === 'album') {
-      detailsLines.push(`Álbum ID: ${meta.albumId || 'N/A'}`);
-      detailsLines.push(`Acesso liberado por: ${ALBUM_ACCESS_DAYS} dias`);
-      if (unlockedUntilIso) {
-        detailsLines.push(`Válido até: ${unlockedUntilIso}`);
+      if (profile) {
+        await admin
+          .from('profiles')
+          .update({ is_vip: true, vip_until: vipUntil })
+          .eq('id', profile.id);
       }
-    } else {
-      detailsLines.push('Plano: VIP');
     }
 
-    fetch(`${origin}/api/notifications/email`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        eventType: notifyEventType,
-        subject,
-        details: detailsLines.join('\n')
-      })
-    }).catch(() => {});
-
-    return NextResponse.json({
-      ok: true,
-      eventId,
-      eventType,
-      purchaseType: meta.type,
-      unlockedUntil: unlockedUntilIso
+    // Registra pagamento como processado
+    await admin.from('processed_payments').insert({
+      payment_id: payment.id,
+      event_type: event,
+      payload,
     });
+
+    return NextResponse.json({ received: true, processed: true, type });
   } catch (err: any) {
-    console.error('Erro no webhook Asaas:', err);
+    console.error('[webhooks/asaas] erro:', err);
     return NextResponse.json(
-      { error: err?.message || 'Erro interno ao processar webhook.' },
+      { error: err?.message || 'Erro ao processar webhook' },
       { status: 500 }
     );
   }
